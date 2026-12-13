@@ -239,9 +239,11 @@ public class NewsletterService : IDisposable
         var client = _httpClientFactory.CreateClient();
         var baseUrl = config.WahaUrl.TrimEnd('/');
         int sentCount = 0;
+        int baseDelaySec = Math.Max(0, config.DelayBetweenRecipientsSeconds);
 
-        foreach (var recipient in activeRecipients)
+        for (int i = 0; i < activeRecipients.Count; i++)
         {
+            var recipient = activeRecipients[i];
             var chatId = FormatChatId(recipient.ChatId);
             HttpResponseMessage response;
 
@@ -296,6 +298,15 @@ public class NewsletterService : IDisposable
             {
                 var err = await response.Content.ReadAsStringAsync();
                 _logger.LogWarning("WAHA-Versand an {ChatId} fehlgeschlagen ({Status}): {Error}", chatId, response.StatusCode, err);
+            }
+
+            // Pause zwischen Empfängern (außer nach dem letzten Empfänger)
+            if (i < activeRecipients.Count - 1 && baseDelaySec > 0)
+            {
+                int jitterMs = Random.Shared.Next(0, 2000);
+                int totalWaitMs = (baseDelaySec * 1000) + jitterMs;
+                _logger.LogInformation("Warte {DelayMs} ms vor dem nächsten WhatsApp-Empfänger...", totalWaitMs);
+                await Task.Delay(totalWaitMs);
             }
         }
 
