@@ -1,1 +1,448 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>WhatsApp Newsletter</title>
+</head>
+<body>
+    <div id="WhatsAppNewsletterConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
+        <div data-role="content">
+            <div class="content-primary">
+                <form id="WhatsAppNewsletterForm">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">WhatsApp Newsletter – Einstellungen</h2>
+                    </div>
 
+                    <!-- 1. WAHA Verbindung -->
+                    <div class="verticalSection">
+                        <h3>1. WAHA Gateway-Verbindung</h3>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="txtWahaUrl" label="WAHA Server-URL" placeholder="http://192.168.0.77:3000" />
+                            <div class="fieldDescription">Basis-URL deines WAHA-Containers ohne abschließenden Schrägstrich.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="password" id="txtWahaApiKey" label="WAHA API-Key" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="txtWahaSession" label="WAHA Session-Name" placeholder="default" />
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="text" id="txtJellyfinUrl" label="Externe Jellyfin-URL (für Link im Newsletter)" placeholder="https://dein-jellyfin.de" />
+                        </div>
+                        <div style="margin-bottom: 1.5em;">
+                            <button is="emby-button" type="button" id="btnTestConnection" class="raised button-alt">
+                                <span>Verbindung testen</span>
+                            </button>
+                            <span id="lblConnectionStatus" style="margin-left: 1em; font-weight: bold;"></span>
+                        </div>
+                    </div>
+
+                    <!-- 2. Zeitplan & Bibliotheken -->
+                    <div class="verticalSection">
+                        <h3>2. Versand &amp; Bibliotheks-Filter</h3>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input is="emby-checkbox" type="checkbox" id="chkAutoSend" />
+                                <span>Automatischer Versand bei neuen Filmen &amp; Serien</span>
+                            </label>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtDebounceMinutes" label="Sammel-Wartezeit (Minuten)" min="1" max="1440" />
+                            <div class="fieldDescription">Wartet nach dem letzten Neuzugang so viele Minuten, damit ganze Staffeln in einer Nachricht gebündelt werden.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <textarea is="emby-textarea" id="txtCustomIntro" label="Optionaler Einleitungstext" rows="2" placeholder="z.B. Viel Spaß beim Streamen am Wochenende!"></textarea>
+                        </div>
+                        <div style="margin-top: 1em;">
+                            <label style="display:block; margin-bottom:0.5em; font-weight:bold;">Überwachte Bibliotheken (leer = alle):</label>
+                            <div id="libraryCheckboxes" style="display: flex; flex-wrap: wrap; gap: 1em;"></div>
+                        </div>
+                    </div>
+
+                    <!-- 3. Empfänger-Verwaltung -->
+                    <div class="verticalSection">
+                        <h3>3. Empfänger-Nummern &amp; Gruppen</h3>
+                        <div style="display: flex; gap: 0.8em; flex-wrap: wrap; align-items: flex-end; margin-bottom: 1em;">
+                            <div style="flex: 1; min-width: 160px;">
+                                <input is="emby-input" type="text" id="txtNewRecipientName" label="Name (z.B. Max oder Gruppe)" />
+                            </div>
+                            <div style="flex: 1; min-width: 200px;">
+                                <input is="emby-input" type="text" id="txtNewRecipientNumber" label="Nummer oder Chat-ID (z.B. 01701234567)" />
+                            </div>
+                            <div>
+                                <button is="emby-button" type="button" id="btnAddRecipient" class="raised button-submit">
+                                    <span>+ Hinzufügen</span>
+                                </button>
+                            </div>
+                        </div>
+                        <table class="tblConnections" style="width: 100%; border-collapse: collapse; text-align: left;">
+                            <thead>
+                                <tr style="border-bottom: 1px solid rgba(255,255,255,0.2);">
+                                    <th style="padding: 8px;">Aktiv</th>
+                                    <th style="padding: 8px;">Name</th>
+                                    <th style="padding: 8px;">WhatsApp-ID / Nummer</th>
+                                    <th style="padding: 8px; text-align: right;">Aktion</th>
+                                </tr>
+                            </thead>
+                            <tbody id="recipientsTableBody"></tbody>
+                        </table>
+                    </div>
+
+                    <!-- 4. Filme & Serien hervorheben -->
+                    <div class="verticalSection">
+                        <h3>4. Filme &amp; Serien als Highlight hervorheben</h3>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input is="emby-checkbox" type="checkbox" id="chkClearHighlights" />
+                                <span>Highlights nach erfolgreichem Versand automatisch aus der Liste entfernen</span>
+                            </label>
+                        </div>
+                        <div style="display: flex; gap: 0.8em; align-items: flex-end; margin-bottom: 1em;">
+                            <div style="flex: 1;">
+                                <input is="emby-input" type="text" id="txtHighlightSearch" label="Film oder Serie in Jellyfin suchen..." placeholder="Titel eingeben (mind. 2 Zeichen)" />
+                            </div>
+                            <button is="emby-button" type="button" id="btnSearchHighlight" class="raised">
+                                <span>Suchen</span>
+                            </button>
+                        </div>
+                        <div id="highlightSearchResults" style="margin-bottom: 1em; display: flex; flex-direction: column; gap: 0.5em;"></div>
+
+                        <div style="font-weight: bold; margin-bottom: 0.5em;">Aktuelle Highlights (erscheinen ganz oben im Newsletter):</div>
+                        <div id="activeHighlightsList" style="display: flex; flex-direction: column; gap: 0.5em;"></div>
+                    </div>
+
+                    <!-- Speichern -->
+                    <div style="margin-top: 2em; margin-bottom: 2.5em;">
+                        <button is="emby-button" type="submit" class="raised button-submit block">
+                            <span>Einstellungen speichern</span>
+                        </button>
+                    </div>
+                </form>
+
+                <!-- 5. Live-WhatsApp-Vorschau -->
+                <div class="verticalSection" style="border-top: 1px solid rgba(255,255,255,0.15); padding-top: 1.5em;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1em; margin-bottom: 1em;">
+                        <h3 style="margin: 0;">5. Live-Vorschau &amp; Sofort-Versand</h3>
+                        <div style="display: flex; gap: 0.8em;">
+                            <button is="emby-button" type="button" id="btnRefreshPreview" class="raised">
+                                <span>Vorschau aktualisieren</span>
+                            </button>
+                            <button is="emby-button" type="button" id="btnSendNow" class="raised button-submit" style="background-color: #25D366; color: #000; font-weight: bold;">
+                                <span>Newsletter jetzt senden</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="previewMetaInfo" style="margin-bottom: 0.8em; opacity: 0.8; font-size: 0.9em;"></div>
+
+                    <!-- WhatsApp Chat Mockup -->
+                    <div style="max-width: 440px; background: #0b141a; border-radius: 12px; padding: 16px; border: 1px solid #222e35; box-shadow: 0 4px 16px rgba(0,0,0,0.4);">
+                        <div style="background: #005c4b; color: #e9edef; border-radius: 8px; padding: 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.45;">
+                            <img id="previewPosterImg" src="" alt="Poster" style="display: none; width: 100%; max-height: 280px; object-fit: cover; border-radius: 6px; margin-bottom: 8px;" />
+                            <div id="previewMessageText" style="white-space: pre-wrap; word-wrap: break-word;">Lade Vorschau...</div>
+                            <div style="text-align: right; font-size: 11px; color: rgba(233,237,239,0.7); margin-top: 4px;">Gerade eben ✓✓</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            (function () {
+                const pluginId = "a8f4c1e2-7b3d-4e9a-9c12-4d5e6f7a8b9c";
+                let currentConfig = null;
+
+                function formatWhatsAppHtml(rawText) {
+                    if (!rawText) return "";
+                    let escaped = rawText
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;");
+                    // *fett* und _kursiv_ wie in WhatsApp darstellen
+                    escaped = escaped.replace(/\*([^*]+)\*/g, "<b>$1</b>");
+                    escaped = escaped.replace(/_([^_]+)_/g, "<i>$1</i>");
+                    return escaped;
+                }
+
+                function renderRecipients() {
+                    const tbody = document.getElementById("recipientsTableBody");
+                    tbody.innerHTML = "";
+                    const list = currentConfig.Recipients || [];
+
+                    if (list.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="4" style="padding: 10px; opacity: 0.7;">Noch keine Empfänger eingetragen.</td></tr>';
+                        return;
+                    }
+
+                    list.forEach((rec, index) => {
+                        const tr = document.createElement("tr");
+                        tr.style.borderBottom = "1px solid rgba(255,255,255,0.08)";
+                        tr.innerHTML = `
+                            <td style="padding: 8px;"><input type="checkbox" ${rec.Enabled ? "checked" : ""} data-idx="${index}" class="rec-toggle" /></td>
+                            <td style="padding: 8px;">${rec.Name || "-"}</td>
+                            <td style="padding: 8px; font-family: monospace;">${rec.ChatId}</td>
+                            <td style="padding: 8px; text-align: right;">
+                                <button type="button" data-idx="${index}" class="rec-delete" style="background:#c62828; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;">Löschen</button>
+                            </td>
+                        `;
+                        tbody.appendChild(tr);
+                    });
+
+                    tbody.querySelectorAll(".rec-toggle").forEach(cb => {
+                        cb.addEventListener("change", (e) => {
+                            const idx = parseInt(e.target.getAttribute("data-idx"), 10);
+                            currentConfig.Recipients[idx].Enabled = e.target.checked;
+                        });
+                    });
+
+                    tbody.querySelectorAll(".rec-delete").forEach(btn => {
+                        btn.addEventListener("click", (e) => {
+                            const idx = parseInt(e.target.getAttribute("data-idx"), 10);
+                            currentConfig.Recipients.splice(idx, 1);
+                            renderRecipients();
+                        });
+                    });
+                }
+
+                async function renderHighlights() {
+                    const container = document.getElementById("activeHighlightsList");
+                    container.innerHTML = "";
+                    const ids = currentConfig.HighlightedItemIds || [];
+
+                    if (ids.length === 0) {
+                        container.innerHTML = '<div style="opacity: 0.7;">Keine aktiven Highlights ausgewählt.</div>';
+                        return;
+                    }
+
+                    const userId = ApiClient.getCurrentUserId();
+                    for (const id of ids) {
+                        try {
+                            const item = await ApiClient.getItem(userId, id);
+                            const row = document.createElement("div");
+                            row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:6px;";
+                            row.innerHTML = `
+                                <span>★ <b>${item.Name}</b> ${item.ProductionYear ? "(" + item.ProductionYear + ")" : ""}</span>
+                                <button type="button" data-id="${id}" class="hl-remove" style="background:#c62828; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;">Entfernen</button>
+                            `;
+                            container.appendChild(row);
+                        } catch (e) {
+                            console.warn("Highlight-Item nicht gefunden:", id);
+                        }
+                    }
+
+                    container.querySelectorAll(".hl-remove").forEach(btn => {
+                        btn.addEventListener("click", (e) => {
+                            const removeId = e.target.getAttribute("data-id");
+                            currentConfig.HighlightedItemIds = currentConfig.HighlightedItemIds.filter(x => x !== removeId);
+                            renderHighlights();
+                        });
+                    });
+                }
+
+                async function loadLibraries() {
+                    const container = document.getElementById("libraryCheckboxes");
+                    container.innerHTML = "";
+                    const folders = await ApiClient.getVirtualFolders();
+                    const enabled = currentConfig.EnabledLibraryIds || [];
+
+                    folders.forEach(folder => {
+                        const isChecked = enabled.includes(folder.ItemId);
+                        const label = document.createElement("label");
+                        label.style.cssText = "display:flex; align-items:center; gap:6px; background:rgba(255,255,255,0.06); padding:6px 12px; border-radius:6px; cursor:pointer;";
+                        label.innerHTML = `<input type="checkbox" class="lib-checkbox" value="${folder.ItemId}" ${isChecked ? "checked" : ""} /> <span>${folder.Name}</span>`;
+                        container.appendChild(label);
+                    });
+                }
+
+                async function loadPreview() {
+                    const textBox = document.getElementById("previewMessageText");
+                    const posterImg = document.getElementById("previewPosterImg");
+                    const metaInfo = document.getElementById("previewMetaInfo");
+                    textBox.textContent = "Aktualisiere Vorschau...";
+
+                    try {
+                        const res = await ApiClient.fetch({
+                            url: ApiClient.getUrl("WhatsAppNewsletter/Preview"),
+                            type: "GET",
+                            dataType: "json"
+                        });
+
+                        textBox.innerHTML = formatWhatsAppHtml(res.text);
+                        metaInfo.textContent = `Warteschlange: ${res.queuedCount} neue(s) Element(e) | Aktive Highlights: ${res.highlightCount}`;
+
+                        if (res.primaryPosterItemId) {
+                            posterImg.src = ApiClient.getImageUrl(res.primaryPosterItemId, { type: "Primary", maxWidth: 450, quality: 85 });
+                            posterImg.style.display = "block";
+                        } else {
+                            posterImg.style.display = "none";
+                        }
+                    } catch (err) {
+                        textBox.textContent = "Fehler beim Laden der Vorschau.";
+                    }
+                }
+
+                function saveConfigToServer(showNotification) {
+                    currentConfig.WahaUrl = document.getElementById("txtWahaUrl").value.trim();
+                    currentConfig.WahaApiKey = document.getElementById("txtWahaApiKey").value.trim();
+                    currentConfig.WahaSession = document.getElementById("txtWahaSession").value.trim() || "default";
+                    currentConfig.JellyfinExternalUrl = document.getElementById("txtJellyfinUrl").value.trim();
+                    currentConfig.AutoSendEnabled = document.getElementById("chkAutoSend").checked;
+                    currentConfig.DebounceMinutes = parseInt(document.getElementById("txtDebounceMinutes").value, 10) || 15;
+                    currentConfig.CustomIntroText = document.getElementById("txtCustomIntro").value;
+                    currentConfig.ClearHighlightsAfterSend = document.getElementById("chkClearHighlights").checked;
+
+                    const selectedLibs = [];
+                    document.querySelectorAll(".lib-checkbox:checked").forEach(cb => selectedLibs.push(cb.value));
+                    currentConfig.EnabledLibraryIds = selectedLibs;
+
+                    Dashboard.showLoadingMsg();
+                    return ApiClient.updatePluginConfiguration(pluginId, currentConfig).then(() => {
+                        Dashboard.hideLoadingMsg();
+                        if (showNotification) {
+                            Dashboard.processPluginConfigurationUpdateResult();
+                        }
+                        loadPreview();
+                    });
+                }
+
+                document.getElementById("WhatsAppNewsletterConfigPage").addEventListener("pageshow", function () {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(async function (config) {
+                        currentConfig = config;
+                        currentConfig.Recipients = currentConfig.Recipients || [];
+                        currentConfig.HighlightedItemIds = currentConfig.HighlightedItemIds || [];
+                        currentConfig.EnabledLibraryIds = currentConfig.EnabledLibraryIds || [];
+
+                        document.getElementById("txtWahaUrl").value = config.WahaUrl || "http://192.168.0.77:3000";
+                        document.getElementById("txtWahaApiKey").value = config.WahaApiKey || "";
+                        document.getElementById("txtWahaSession").value = config.WahaSession || "default";
+                        document.getElementById("txtJellyfinUrl").value = config.JellyfinExternalUrl || "";
+                        document.getElementById("chkAutoSend").checked = config.AutoSendEnabled !== false;
+                        document.getElementById("txtDebounceMinutes").value = config.DebounceMinutes || 15;
+                        document.getElementById("txtCustomIntro").value = config.CustomIntroText || "";
+                        document.getElementById("chkClearHighlights").checked = config.ClearHighlightsAfterSend !== false;
+
+                        await loadLibraries();
+                        renderRecipients();
+                        await renderHighlights();
+                        await loadPreview();
+                        Dashboard.hideLoadingMsg();
+                    });
+                });
+
+                document.getElementById("WhatsAppNewsletterForm").addEventListener("submit", function (e) {
+                    e.preventDefault();
+                    saveConfigToServer(true);
+                    return false;
+                });
+
+                document.getElementById("btnAddRecipient").addEventListener("click", function () {
+                    const name = document.getElementById("txtNewRecipientName").value.trim();
+                    const rawNum = document.getElementById("txtNewRecipientNumber").value.trim();
+                    if (!rawNum) return;
+
+                    currentConfig.Recipients.push({
+                        Name: name || "Empfänger",
+                        ChatId: rawNum,
+                        Enabled: true
+                    });
+                    document.getElementById("txtNewRecipientName").value = "";
+                    document.getElementById("txtNewRecipientNumber").value = "";
+                    renderRecipients();
+                });
+
+                document.getElementById("btnSearchHighlight").addEventListener("click", async function () {
+                    const term = document.getElementById("txtHighlightSearch").value.trim();
+                    const resultsBox = document.getElementById("highlightSearchResults");
+                    if (term.length < 2) return;
+
+                    resultsBox.innerHTML = "Suche läuft...";
+                    const userId = ApiClient.getCurrentUserId();
+                    const res = await ApiClient.getItems(userId, {
+                        SearchTerm: term,
+                        IncludeItemTypes: "Movie,Series",
+                        Recursive: true,
+                        Limit: 8
+                    });
+
+                    resultsBox.innerHTML = "";
+                    if (!res.Items || res.Items.length === 0) {
+                        resultsBox.innerHTML = '<div style="opacity:0.7;">Keine Treffer gefunden.</div>';
+                        return;
+                    }
+
+                    res.Items.forEach(item => {
+                        const div = document.createElement("div");
+                        div.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:6px 12px; border-radius:6px;";
+                        const typeLabel = item.Type === "Series" ? "Serie" : "Film";
+                        div.innerHTML = `
+                            <span>[${typeLabel}] <b>${item.Name}</b> ${item.ProductionYear ? "(" + item.ProductionYear + ")" : ""}</span>
+                            <button type="button" style="background:#1976d2; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;">★ Hervorheben</button>
+                        `;
+                        div.querySelector("button").addEventListener("click", () => {
+                            if (!currentConfig.HighlightedItemIds.includes(item.Id)) {
+                                currentConfig.HighlightedItemIds.push(item.Id);
+                                renderHighlights();
+                                saveConfigToServer(false);
+                            }
+                            resultsBox.innerHTML = "";
+                            document.getElementById("txtHighlightSearch").value = "";
+                        });
+                        resultsBox.appendChild(div);
+                    });
+                });
+
+                document.getElementById("btnTestConnection").addEventListener("click", async function () {
+                    const statusLbl = document.getElementById("lblConnectionStatus");
+                    statusLbl.textContent = "Teste Verbindung...";
+                    statusLbl.style.color = "#ccc";
+
+                    try {
+                        const res = await ApiClient.fetch({
+                            url: ApiClient.getUrl("WhatsAppNewsletter/TestConnection"),
+                            type: "POST",
+                            contentType: "application/json",
+                            dataType: "json",
+                            data: JSON.stringify({
+                                WahaUrl: document.getElementById("txtWahaUrl").value.trim(),
+                                WahaApiKey: document.getElementById("txtWahaApiKey").value.trim()
+                            })
+                        });
+                        statusLbl.textContent = res.message;
+                        statusLbl.style.color = res.success ? "#4caf50" : "#f44336";
+                    } catch (e) {
+                        statusLbl.textContent = "Fehler beim Aufruf des Test-Endpunkts.";
+                        statusLbl.style.color = "#f44336";
+                    }
+                });
+
+                document.getElementById("btnRefreshPreview").addEventListener("click", function () {
+                    saveConfigToServer(false);
+                });
+
+                document.getElementById("btnSendNow").addEventListener("click", async function () {
+                    if (!confirm("Möchtest du den angezeigten Newsletter jetzt an alle aktiven Empfänger senden?")) {
+                        return;
+                    }
+                    await saveConfigToServer(false);
+                    Dashboard.showLoadingMsg();
+                    try {
+                        const res = await ApiClient.fetch({
+                            url: ApiClient.getUrl("WhatsAppNewsletter/SendNow"),
+                            type: "POST",
+                            dataType: "json"
+                        });
+                        Dashboard.hideLoadingMsg();
+                        alert(res.message);
+                        loadPreview();
+                        renderHighlights();
+                    } catch (e) {
+                        Dashboard.hideLoadingMsg();
+                        alert("Fehler beim Versenden des Newsletters.");
+                    }
+                });
+            })();
+        </script>
+    </div>
+</body>
+</html>
