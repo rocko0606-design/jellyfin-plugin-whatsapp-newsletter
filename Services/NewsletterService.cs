@@ -1,3 +1,4 @@
+
 using System.Linq;
 using System.Net.Http;
 using System.Text;
@@ -50,7 +51,9 @@ public class NewsletterService : IDisposable
 
         if (item is Episode ep)
         {
-            return !ep.IsMissing && !string.IsNullOrWhiteSpace(ep.Path);
+            return !string.IsNullOrWhiteSpace(ep.Path)
+                && ep.RunTimeTicks.HasValue
+                && ep.RunTimeTicks.Value > 0;
         }
 
         if (item is Movie mov)
@@ -74,7 +77,7 @@ public class NewsletterService : IDisposable
             return;
         }
 
-        // Virtuelle / fehlende ("Missing") Episoden ohne Datei auf dem Server ignorieren
+        // Virtuelle / fehlende ("Missing") Episoden ohne Datei oder Spielzeit ignorieren
         if (!IsAvailableMedia(e.Item))
         {
             return;
@@ -143,7 +146,7 @@ public class NewsletterService : IDisposable
 
     private static int GetSeasonCount(Series series)
     {
-        // Nur vorhandene Episoden zählen, keine "Missing"-Platzhalter
+        // Nur vorhandene Episoden zählen, keine virtuellen / fehlenden Einträge
         var availableEpisodeSeasons = series.GetRecursiveChildren()
             .OfType<Episode>()
             .Where(e => IsAvailableMedia(e) && (e.ParentIndexNumber ?? 0) > 0)
@@ -295,7 +298,7 @@ public class NewsletterService : IDisposable
 
         // Manuell ausgewählte ganze Serien
         var manualSeries = items.OfType<Series>().Where(s => !highlightSet.Contains(s.Id)).ToList();
-        // Neu hinzugefügte einzelne Episoden (bereits ohne Missing-Items gefiltert)
+        // Neu hinzugefügte einzelne Episoden (bereits ohne fehlende/virtuelle Items gefiltert)
         var episodes = items.OfType<Episode>().ToList();
 
         // Prüfen, welche Serien durch neue Episoden komplett neu hinzugefügt wurden
