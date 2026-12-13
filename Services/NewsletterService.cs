@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Data.Enums;
@@ -53,7 +53,6 @@ public class NewsletterService : IDisposable
             return;
         }
 
-        // Prüfen, ob die Bibliothek aktiviert ist (falls Filter gesetzt)
         if (config.EnabledLibraryIds.Count > 0)
         {
             var topParent = e.Item.GetTopParent();
@@ -97,7 +96,6 @@ public class NewsletterService : IDisposable
             .Cast<BaseItem>()
             .ToList();
 
-        // Fallback für die Vorschau in der UI, falls Warteschlange gerade leer ist
         if (items.Count == 0 && includeRecentFallback)
         {
             var query = new InternalItemsQuery
@@ -105,7 +103,7 @@ public class NewsletterService : IDisposable
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
                 IsVirtualItem = false,
                 Recursive = true,
-                OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
+                OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Data.Enums.SortOrder.Descending) },
                 Limit = 10
             };
 
@@ -114,7 +112,7 @@ public class NewsletterService : IDisposable
                 query.AncestorIds = config.EnabledLibraryIds.ToArray();
             }
 
-            items = _libraryManager.GetItemList(query);
+            items = _libraryManager.GetItemList(query).ToList();
         }
 
         var highlightItems = config.HighlightedItemIds
@@ -135,7 +133,6 @@ public class NewsletterService : IDisposable
 
         Guid? posterItemId = null;
 
-        // 1. Highlights ganz oben
         if (highlightItems.Count > 0)
         {
             sb.AppendLine("🔥 *HIGHLIGHT-EMPFEHLUNG*");
@@ -154,7 +151,6 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        // 2. Filme (ohne doppelte Highlights)
         var highlightSet = config.HighlightedItemIds.ToHashSet();
         var movies = items.OfType<Movie>().Where(m => !highlightSet.Contains(m.Id)).ToList();
         if (movies.Count > 0)
@@ -170,7 +166,6 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        // 3. Serien-Episoden intelligent nach Serie + Staffel gruppieren
         var episodes = items.OfType<Episode>().ToList();
         if (episodes.Count > 0)
         {
@@ -325,10 +320,9 @@ public class NewsletterService : IDisposable
         var clean = input.Trim();
         if (clean.Contains('@'))
         {
-            return clean; // bereits z.B. ...@c.us, ...@g.us oder ...@newsletter
+            return clean;
         }
 
-        // Nur Ziffern behalten und deutsche 017x-Nummern automatisch auf 4917x umstellen
         var digits = new string(clean.Where(char.IsDigit).ToArray());
         if (digits.StartsWith("00"))
         {
