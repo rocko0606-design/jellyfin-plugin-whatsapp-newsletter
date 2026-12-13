@@ -47,7 +47,7 @@
                             <input is="emby-input" type="number" id="txtDebounceMinutes" label="Sammel-Wartezeit (Minuten)" min="1" max="1440" />
                         </div>
                         <div class="inputContainer">
-                            <input is="emby-input" type="number" id="txtRecipientDelaySeconds" label="Pause zwischen zwei Empfängern (Sekunden, +0–2 Sek. Zufall gegen WhatsApp-Spam-Filter)" min="0" max="300" />
+                            <input is="emby-input" type="number" id="txtRecipientDelaySeconds" label="Pause zwischen zwei Empfängern (Sekunden, +0–2 Sek. Zufall)" min="0" max="300" />
                         </div>
                         <div class="inputContainer">
                             <textarea is="emby-textarea" id="txtCustomIntro" label="Optionaler Einleitungstext" rows="2"></textarea>
@@ -96,7 +96,7 @@
                         </div>
                         <div style="display: flex; gap: 0.8em; align-items: flex-end; margin-bottom: 1em;">
                             <div style="flex: 1;">
-                                <input is="emby-input" type="text" id="txtHighlightSearch" label="Film oder Serie in Jellyfin suchen..." />
+                                <input is="emby-input" type="text" id="txtHighlightSearch" label="Highlight-Film oder Serie suchen..." />
                             </div>
                             <button is="emby-button" type="button" id="btnSearchHighlight" class="raised">
                                 <span>Suchen</span>
@@ -108,6 +108,22 @@
                         <div id="activeHighlightsList" style="display: flex; flex-direction: column; gap: 0.5em;"></div>
                     </div>
 
+                    <div class="verticalSection">
+                        <h3>5. Filme &amp; Serien manuell für den Newsletter auswählen</h3>
+                        <div style="display: flex; gap: 0.8em; align-items: flex-end; margin-bottom: 1em;">
+                            <div style="flex: 1;">
+                                <input is="emby-input" type="text" id="txtManualSearch" label="Film oder Serie in Jellyfin suchen..." />
+                            </div>
+                            <button is="emby-button" type="button" id="btnSearchManual" class="raised">
+                                <span>Suchen</span>
+                            </button>
+                        </div>
+                        <div id="manualSearchResults" style="margin-bottom: 1em; display: flex; flex-direction: column; gap: 0.5em;"></div>
+
+                        <div style="font-weight: bold; margin-bottom: 0.5em;">Manuell ausgewählte Titel (werden nach dem Versand geleert):</div>
+                        <div id="activeManualList" style="display: flex; flex-direction: column; gap: 0.5em;"></div>
+                    </div>
+
                     <div style="margin-top: 2em; margin-bottom: 2.5em;">
                         <button is="emby-button" type="submit" class="raised button-submit block">
                             <span>Einstellungen speichern</span>
@@ -117,7 +133,7 @@
 
                 <div class="verticalSection" style="border-top: 1px solid rgba(255,255,255,0.15); padding-top: 1.5em;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1em; margin-bottom: 1em;">
-                        <h3 style="margin: 0;">5. Live-Vorschau &amp; Sofort-Versand</h3>
+                        <h3 style="margin: 0;">6. Live-Vorschau &amp; Sofort-Versand</h3>
                         <div style="display: flex; gap: 0.8em;">
                             <button is="emby-button" type="button" id="btnRefreshPreview" class="raised">
                                 <span>Vorschau aktualisieren</span>
@@ -218,15 +234,15 @@
                     });
                 }
 
-                async function renderHighlights() {
-                    var container = document.getElementById("activeHighlightsList");
+                async function renderItemList(containerId, idArray, prefixSymbol, emptyText, onRemoveCallback) {
+                    var container = document.getElementById(containerId);
                     container.innerHTML = "";
-                    var ids = currentConfig.HighlightedItemIds || [];
+                    var ids = idArray || [];
 
                     if (ids.length === 0) {
                         var emptyDiv = document.createElement("div");
                         emptyDiv.style.opacity = "0.7";
-                        emptyDiv.textContent = "Keine aktiven Highlights ausgewählt.";
+                        emptyDiv.textContent = emptyText;
                         container.appendChild(emptyDiv);
                         return;
                     }
@@ -239,15 +255,14 @@
                                 row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:6px;";
 
                                 var span = document.createElement("span");
-                                span.textContent = "★ " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
+                                span.textContent = prefixSymbol + " " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
 
                                 var btn = document.createElement("button");
                                 btn.type = "button";
                                 btn.textContent = "Entfernen";
                                 btn.style.cssText = "background:#c62828; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;";
                                 btn.addEventListener("click", function () {
-                                    currentConfig.HighlightedItemIds = currentConfig.HighlightedItemIds.filter(function (x) { return x !== id; });
-                                    renderHighlights();
+                                    onRemoveCallback(id);
                                 });
 
                                 row.appendChild(span);
@@ -256,6 +271,34 @@
                             });
                         })(ids[i]);
                     }
+                }
+
+                async function renderHighlights() {
+                    await renderItemList(
+                        "activeHighlightsList",
+                        currentConfig.HighlightedItemIds,
+                        "★",
+                        "Keine aktiven Highlights ausgewählt.",
+                        function (id) {
+                            currentConfig.HighlightedItemIds = currentConfig.HighlightedItemIds.filter(function (x) { return x !== id; });
+                            renderHighlights();
+                            saveConfigToServer(false);
+                        }
+                    );
+                }
+
+                async function renderManualItems() {
+                    await renderItemList(
+                        "activeManualList",
+                        currentConfig.ManualItemIds,
+                        "🎬",
+                        "Keine manuellen Titel ausgewählt.",
+                        function (id) {
+                            currentConfig.ManualItemIds = currentConfig.ManualItemIds.filter(function (x) { return x !== id; });
+                            renderManualItems();
+                            saveConfigToServer(false);
+                        }
+                    );
                 }
 
                 async function loadLibraries() {
@@ -297,7 +340,7 @@
                         });
 
                         textBox.innerHTML = formatWhatsAppHtml(res.text);
-                        metaInfo.textContent = "Warteschlange: " + res.queuedCount + " neue(s) Element(e) | Aktive Highlights: " + res.highlightCount;
+                        metaInfo.textContent = "Neue Warteschlange: " + res.queuedCount + " | Manuell gewählt: " + (res.manualCount || 0) + " | Highlights: " + res.highlightCount;
 
                         if (res.primaryPosterItemId) {
                             posterImg.src = ApiClient.getImageUrl(res.primaryPosterItemId, { type: "Primary", maxWidth: 450, quality: 85 });
@@ -338,12 +381,65 @@
                     });
                 }
 
+                function setupMediaSearch(inputId, btnId, resultsId, btnText, btnColor, targetArrayKey, onAddedCallback) {
+                    document.getElementById(btnId).addEventListener("click", async function () {
+                        var term = document.getElementById(inputId).value.trim();
+                        var resultsBox = document.getElementById(resultsId);
+                        if (term.length < 2) return;
+
+                        resultsBox.textContent = "Suche läuft...";
+                        var userId = ApiClient.getCurrentUserId();
+                        var res = await ApiClient.getItems(userId, {
+                            SearchTerm: term,
+                            IncludeItemTypes: "Movie,Series",
+                            Recursive: true,
+                            Limit: 8
+                        });
+
+                        resultsBox.innerHTML = "";
+                        if (!res.Items || res.Items.length === 0) {
+                            resultsBox.textContent = "Keine Treffer gefunden.";
+                            return;
+                        }
+
+                        res.Items.forEach(function (item) {
+                            var div = document.createElement("div");
+                            div.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:6px 12px; border-radius:6px;";
+                            var typeLabel = item.Type === "Series" ? "Serie" : "Film";
+
+                            var span = document.createElement("span");
+                            span.textContent = "[" + typeLabel + "] " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
+
+                            var btn = document.createElement("button");
+                            btn.type = "button";
+                            btn.textContent = btnText;
+                            btn.style.cssText = "background:" + btnColor + "; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;";
+                            btn.addEventListener("click", function () {
+                                currentConfig[targetArrayKey] = currentConfig[targetArrayKey] || [];
+                                if (currentConfig[targetArrayKey].indexOf(item.Id) === -1) {
+                                    currentConfig[targetArrayKey].push(item.Id);
+                                    onAddedCallback();
+                                    saveConfigToServer(false);
+                                }
+                                resultsBox.innerHTML = "";
+                                document.getElementById(inputId).value = "";
+                            });
+
+                            div.appendChild(span);
+                            div.appendChild(btn);
+                            resultsBox.appendChild(div);
+                        });
+                    });
+                }
+
                 document.getElementById("WhatsAppNewsletterConfigPage").addEventListener("pageshow", function () {
                     Dashboard.showLoadingMsg();
                     ApiClient.getPluginConfiguration(pluginId).then(async function (config) {
                         currentConfig = config;
                         currentConfig.Recipients = currentConfig.Recipients || [];
                         currentConfig.HighlightedItemIds = currentConfig.HighlightedItemIds || [];
+                        currentConfig.ManualItemIds = currentConfig.ManualItemIds || [];
+                        currentConfig.SentItemIds = currentConfig.SentItemIds || [];
                         currentConfig.EnabledLibraryIds = currentConfig.EnabledLibraryIds || [];
 
                         document.getElementById("txtWahaUrl").value = config.WahaUrl || "http://192.168.0.77:3000";
@@ -359,6 +455,7 @@
                         await loadLibraries();
                         renderRecipients();
                         await renderHighlights();
+                        await renderManualItems();
                         await loadPreview();
                         Dashboard.hideLoadingMsg();
                     });
@@ -385,53 +482,25 @@
                     renderRecipients();
                 });
 
-                document.getElementById("btnSearchHighlight").addEventListener("click", async function () {
-                    var term = document.getElementById("txtHighlightSearch").value.trim();
-                    var resultsBox = document.getElementById("highlightSearchResults");
-                    if (term.length < 2) return;
+                setupMediaSearch(
+                    "txtHighlightSearch",
+                    "btnSearchHighlight",
+                    "highlightSearchResults",
+                    "★ Hervorheben",
+                    "#1976d2",
+                    "HighlightedItemIds",
+                    renderHighlights
+                );
 
-                    resultsBox.textContent = "Suche läuft...";
-                    var userId = ApiClient.getCurrentUserId();
-                    var res = await ApiClient.getItems(userId, {
-                        SearchTerm: term,
-                        IncludeItemTypes: "Movie,Series",
-                        Recursive: true,
-                        Limit: 8
-                    });
-
-                    resultsBox.innerHTML = "";
-                    if (!res.Items || res.Items.length === 0) {
-                        resultsBox.textContent = "Keine Treffer gefunden.";
-                        return;
-                    }
-
-                    res.Items.forEach(function (item) {
-                        var div = document.createElement("div");
-                        div.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:6px 12px; border-radius:6px;";
-                        var typeLabel = item.Type === "Series" ? "Serie" : "Film";
-
-                        var span = document.createElement("span");
-                        span.textContent = "[" + typeLabel + "] " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
-
-                        var btn = document.createElement("button");
-                        btn.type = "button";
-                        btn.textContent = "★ Hervorheben";
-                        btn.style.cssText = "background:#1976d2; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;";
-                        btn.addEventListener("click", function () {
-                            if (currentConfig.HighlightedItemIds.indexOf(item.Id) === -1) {
-                                currentConfig.HighlightedItemIds.push(item.Id);
-                                renderHighlights();
-                                saveConfigToServer(false);
-                            }
-                            resultsBox.innerHTML = "";
-                            document.getElementById("txtHighlightSearch").value = "";
-                        });
-
-                        div.appendChild(span);
-                        div.appendChild(btn);
-                        resultsBox.appendChild(div);
-                    });
-                });
+                setupMediaSearch(
+                    "txtManualSearch",
+                    "btnSearchManual",
+                    "manualSearchResults",
+                    "+ Hinzufügen",
+                    "#2e7d32",
+                    "ManualItemIds",
+                    renderManualItems
+                );
 
                 document.getElementById("btnTestConnection").addEventListener("click", async function () {
                     var statusLbl = document.getElementById("lblConnectionStatus");
@@ -469,7 +538,7 @@
                     banner.style.display = "block";
                     banner.style.background = "rgba(255, 255, 255, 0.1)";
                     banner.style.color = "#fff";
-                    banner.textContent = "Speichere Einstellungen und sende Newsletter an alle aktiven Empfänger (inkl. Sendepause)...";
+                    banner.textContent = "Speichere Einstellungen und sende Newsletter an alle aktiven Empfänger...";
 
                     try {
                         await saveConfigToServer(false);
@@ -482,8 +551,15 @@
                         banner.style.background = res.success ? "rgba(46, 125, 50, 0.35)" : "rgba(198, 40, 40, 0.35)";
                         banner.style.color = res.success ? "#81c784" : "#ef9a9a";
                         banner.textContent = res.message || "Versand abgeschlossen.";
-                        loadPreview();
-                        renderHighlights();
+
+                        // Neu laden, damit geleerte Highlights/Manuelle Titel sofort sichtbar sind
+                        var freshCfg = await ApiClient.getPluginConfiguration(pluginId);
+                        currentConfig.HighlightedItemIds = freshCfg.HighlightedItemIds || [];
+                        currentConfig.ManualItemIds = freshCfg.ManualItemIds || [];
+                        currentConfig.SentItemIds = freshCfg.SentItemIds || [];
+                        await renderHighlights();
+                        await renderManualItems();
+                        await loadPreview();
                     } catch (e) {
                         banner.style.background = "rgba(198, 40, 40, 0.35)";
                         banner.style.color = "#ef9a9a";
