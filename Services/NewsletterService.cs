@@ -102,9 +102,7 @@ public class NewsletterService : IDisposable
             {
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
                 IsVirtualItem = false,
-                Recursive = true,
-                OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Data.Enums.SortOrder.Descending) },
-                Limit = 10
+                Recursive = true
             };
 
             if (config.EnabledLibraryIds.Count > 0)
@@ -112,7 +110,10 @@ public class NewsletterService : IDisposable
                 query.AncestorIds = config.EnabledLibraryIds.ToArray();
             }
 
-            items = _libraryManager.GetItemList(query).ToList();
+            items = _libraryManager.GetItemList(query)
+                .OrderByDescending(i => i.DateCreated)
+                .Take(10)
+                .ToList();
         }
 
         var highlightItems = config.HighlightedItemIds
