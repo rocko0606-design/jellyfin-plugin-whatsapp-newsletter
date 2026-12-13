@@ -41,9 +41,10 @@ public class NewsletterService : IDisposable
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _libraryManager.ItemAdded += OnItemAdded;
+        _libraryManager.ItemUpdated += OnItemUpdated;
     }
 
-    private static bool IsAvailableMedia(BaseItem? item)
+    private static bool IsPhysicalMediaFile(BaseItem? item)
     {
         if (item == null || item.IsVirtualItem)
         {
@@ -52,14 +53,35 @@ public class NewsletterService : IDisposable
 
         if (item is Episode ep)
         {
-            return !string.IsNullOrWhiteSpace(ep.Path)
-                && ep.RunTimeTicks.HasValue
-                && ep.RunTimeTicks.Value > 0;
+            return !string.IsNullOrWhiteSpace(ep.Path);
         }
 
         if (item is Movie mov)
         {
             return !string.IsNullOrWhiteSpace(mov.Path);
+        }
+
+        return true;
+    }
+
+    private static bool IsAvailableMedia(BaseItem? item)
+    {
+        if (!IsPhysicalMediaFile(item))
+        {
+            return false;
+        }
+
+        if (item is Episode ep)
+        {
+            // Datei muss existieren und nicht als fehlend markiert sein;
+            // RunTimeTicks darf beim Scan kurzzeitig noch null sein, solange die physische Datei existiert.
+            return File.Exists(ep.Path)
+                && (!ep.RunTimeTicks.HasValue || ep.RunTimeTicks.Value > 0);
+        }
+
+        if (item is Movie mov)
+        {
+            return File.Exists(mov.Path);
         }
 
         return true;
@@ -94,24 +116,34 @@ public class NewsletterService : IDisposable
 
     private void OnItemAdded(object? sender, ItemChangeEventArgs e)
     {
+        HandleLibraryItemChange(e.Item, isUpdate: false);
+    }
+
+    private void OnItemUpdated(object? sender, ItemChangeEventArgs e)
+    {
+        HandleLibraryItemChange(e.Item, isUpdate: true);
+    }
+
+    private void HandleLibraryItemChange(BaseItem? item, bool isUpdate)
+    {
         var config = Plugin.Instance?.Configuration;
-        if (config == null)
+        if (config == null || item == null)
         {
             return;
         }
 
-        if (e.Item is not Movie && e.Item is not Episode)
+        if (item is not Movie && item is not Episode)
         {
             return;
         }
 
-        // Virtuelle / fehlende ("Missing") Episoden ohne Datei oder Spielzeit ignorieren
-        if (!IsAvailableMedia(e.Item))
+        // Virtuelle / fehlende ("Missing") Episoden ohne echte Datei ignorieren
+        if (!IsAvailableMedia(item))
         {
             return;
         }
 
-        if (config.SentItemIds.Contains(e.Item.Id))
+        if (config.SentItemIds.Contains(item.Id))
         {
             return;
         }
@@ -119,13 +151,13 @@ public class NewsletterService : IDisposable
         if (config.EnabledLibraryIds.Count > 0)
         {
             var matchedLibraryId = _libraryManager
-                .GetCollectionFolders(e.Item)
+                .GetCollectionFolders(item)
                 .Select(f => f.Id)
                 .FirstOrDefault(id => config.EnabledLibraryIds.Contains(id));
 
             if (matchedLibraryId == Guid.Empty)
             {
-                var topParent = e.Item.GetTopParent();
+                var topParent = item.GetTopParent();
                 if (topParent == null || !config.EnabledLibraryIds.Contains(topParent.Id))
                 {
                     return;
@@ -135,7 +167,14 @@ public class NewsletterService : IDisposable
 
         lock (_lock)
         {
-            _queuedItemIds.Add(e.Item.Id);
+            bool addedNew = _queuedItemIds.Add(item.Id);
+
+            // Bei einem reinen Metadaten-Update (ItemUpdated) Timer nur neu starten,
+            // wenn das Element dadurch erstmals in die Warteschlange aufgenommen wurde.
+            if (isUpdate && !addedNew)
+            {
+                return;
+            }
 
             if (!config.AutoSendEnabled)
             {
@@ -182,7 +221,6 @@ public class NewsletterService : IDisposable
 
     private static int GetSeasonCount(Series series)
     {
-        // Nur vorhandene Episoden zählen, keine virtuellen / fehlenden Einträge
         var availableEpisodeSeasons = series.GetRecursiveChildren()
             .OfType<Episode>()
             .Where(e => IsAvailableMedia(e) && (e.ParentIndexNumber ?? 0) > 0)
@@ -207,24 +245,39 @@ public class NewsletterService : IDisposable
 
     private static bool IsCompleteNewSeries(Series series, IReadOnlyCollection<Episode> queuedEpisodes)
     {
+        // Eine einzelne Folge soll immer als Einzelfolge („Folge X von Staffel Y“) gemeldet werden,
+        // nicht als komplette Staffel/Serie.
+        if (queuedEpisodes.Count < 2)
+        {
+            return false;
+        }
+
         var allAvailableSeriesEpisodes = series.GetRecursiveChildren()
             .OfType<Episode>()
             .Where(e => IsAvailableMedia(e) && (e.ParentIndexNumber ?? 0) > 0)
             .ToList();
 
-        if (allAvailableSeriesEpisodes.Count == 0)
+        if (allAvailableSeriesEpisodes.Count < 2)
         {
-            return true;
+            return false;
         }
 
         var queuedIds = queuedEpisodes.Select(e => e.Id).ToHashSet();
 
-        // Wenn alle tatsächlich vorhandenen Folgen der Serie auf dem Server in diesem Durchlauf neu sind
-        // und mindestens Staffel 1 dabei ist, gilt die Serie als komplett neu hinzugefügt.
         bool hasSeasonOne = queuedEpisodes.Any(e => (e.ParentIndexNumber ?? 1) == 1);
         bool allEpisodesAreNew = allAvailableSeriesEpisodes.All(e => queuedIds.Contains(e.Id));
 
         return hasSeasonOne && allEpisodesAreNew;
+    }
+
+    private Series? ResolveSeries(Episode ep)
+    {
+        if (ep.SeriesId != Guid.Empty && _libraryManager.GetItemById(ep.SeriesId) is Series byId)
+        {
+            return byId;
+        }
+
+        return ep.Series ?? ep.FindParent<Series>();
     }
 
     public NewsletterPreviewResult BuildPreview(bool includeRecentFallback = false)
@@ -244,7 +297,6 @@ public class NewsletterService : IDisposable
             .Cast<BaseItem>()
             .ToList();
 
-        // Manuell ausgewählte Filme und Serien ergänzen
         var manualItems = config.ManualItemIds
             .Select(id => _libraryManager.GetItemById(id))
             .Where(i => IsAvailableMedia(i))
@@ -311,7 +363,6 @@ public class NewsletterService : IDisposable
 
         var highlightSet = config.HighlightedItemIds.ToHashSet();
 
-        // Filme trennen: Alles aus "Heimkino Premieren" wird automatisch exklusiv hervorgehoben
         var candidateMovies = items.OfType<Movie>().Where(m => !highlightSet.Contains(m.Id)).ToList();
         var exclusiveMovies = candidateMovies.Where(IsExclusivePremiereMovie).ToList();
         var standardMovies = candidateMovies.Where(m => !IsExclusivePremiereMovie(m)).ToList();
@@ -341,7 +392,6 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        // Übrige Filme nach Bibliothek gruppieren ("Neu in Filme:", "Neu in Filme Classica:", ...)
         var moviesByLibrary = standardMovies
             .GroupBy(m => GetLibraryName(m, "Filme"))
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
@@ -365,18 +415,18 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        // Manuell ausgewählte ganze Serien
         var manualSeries = items.OfType<Series>().Where(s => !highlightSet.Contains(s.Id)).ToList();
-        // Neu hinzugefügte einzelne Episoden (bereits ohne fehlende/virtuelle Items gefiltert)
         var episodes = items.OfType<Episode>().ToList();
 
-        // Prüfen, welche Serien durch neue Episoden komplett neu hinzugefügt wurden
         var autoCompleteSeries = new List<Series>();
         var remainingEpisodes = new List<Episode>();
 
-        foreach (var seriesGroup in episodes.GroupBy(e => e.SeriesId))
+        foreach (var seriesGroup in episodes.GroupBy(e => ResolveSeries(e)?.Id ?? e.SeriesId))
         {
-            if (seriesGroup.Key != Guid.Empty && _libraryManager.GetItemById(seriesGroup.Key) is Series seriesObj)
+            var sampleEp = seriesGroup.First();
+            var seriesObj = ResolveSeries(sampleEp);
+
+            if (seriesObj != null)
             {
                 if (highlightSet.Contains(seriesObj.Id) || manualSeries.Any(ms => ms.Id == seriesObj.Id))
                 {
@@ -427,11 +477,15 @@ public class NewsletterService : IDisposable
             }
 
             var grouped = remainingEpisodes
-                .GroupBy(e => new
+                .GroupBy(e =>
                 {
-                    SeriesId = e.SeriesId,
-                    SeriesName = e.SeriesName ?? "Unbekannte Serie",
-                    Season = e.ParentIndexNumber ?? 1
+                    var s = ResolveSeries(e);
+                    return new
+                    {
+                        SeriesId = s?.Id ?? e.SeriesId,
+                        SeriesName = s?.Name ?? e.SeriesName ?? "Unbekannte Serie",
+                        Season = e.ParentIndexNumber ?? 1
+                    };
                 });
 
             foreach (var group in grouped)
@@ -623,13 +677,11 @@ public class NewsletterService : IDisposable
                 }
             }
 
-            // Liste der gesendeten IDs auf die letzten 500 begrenzen
             if (config.SentItemIds.Count > 500)
             {
                 config.SentItemIds = config.SentItemIds.Skip(config.SentItemIds.Count - 500).ToList();
             }
 
-            // Manuell ausgewählte Titel nach erfolgreichem Versand wieder entfernen
             if (config.ManualItemIds.Count > 0)
             {
                 config.ManualItemIds.Clear();
@@ -670,6 +722,7 @@ public class NewsletterService : IDisposable
     public void Dispose()
     {
         _libraryManager.ItemAdded -= OnItemAdded;
+        _libraryManager.ItemUpdated -= OnItemUpdated;
         _debounceTimer?.Dispose();
     }
 }
