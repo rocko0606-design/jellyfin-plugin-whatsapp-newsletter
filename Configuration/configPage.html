@@ -125,6 +125,7 @@
                         </div>
                     </div>
                     <div id="previewMetaInfo" style="margin-bottom: 0.8em; opacity: 0.8; font-size: 0.9em;"></div>
+                    <div id="sendStatusBanner" style="display: none; margin-bottom: 1em; padding: 10px 14px; border-radius: 6px; font-weight: bold;"></div>
 
                     <div style="max-width: 440px; background: #0b141a; border-radius: 12px; padding: 16px; border: 1px solid #222e35; box-shadow: 0 4px 16px rgba(0,0,0,0.4);">
                         <div style="background: #005c4b; color: #e9edef; border-radius: 8px; padding: 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.45;">
@@ -455,24 +456,34 @@
                 });
 
                 document.getElementById("btnSendNow").addEventListener("click", async function () {
-                    if (!confirm("Möchtest du den angezeigten Newsletter jetzt an alle aktiven Empfänger senden?")) {
-                        return;
-                    }
-                    await saveConfigToServer(false);
-                    Dashboard.showLoadingMsg();
+                    var btn = document.getElementById("btnSendNow");
+                    var banner = document.getElementById("sendStatusBanner");
+
+                    btn.disabled = true;
+                    banner.style.display = "block";
+                    banner.style.background = "rgba(255, 255, 255, 0.1)";
+                    banner.style.color = "#fff";
+                    banner.textContent = "Speichere Einstellungen und sende Newsletter an WhatsApp...";
+
                     try {
+                        await saveConfigToServer(false);
                         var res = await ApiClient.fetch({
                             url: ApiClient.getUrl("WhatsAppNewsletter/SendNow"),
                             type: "POST",
                             dataType: "json"
                         });
-                        Dashboard.hideLoadingMsg();
-                        alert(res.message);
+
+                        banner.style.background = res.success ? "rgba(46, 125, 50, 0.35)" : "rgba(198, 40, 40, 0.35)";
+                        banner.style.color = res.success ? "#81c784" : "#ef9a9a";
+                        banner.textContent = res.message || "Versand abgeschlossen.";
                         loadPreview();
                         renderHighlights();
                     } catch (e) {
-                        Dashboard.hideLoadingMsg();
-                        alert("Fehler beim Versenden des Newsletters.");
+                        banner.style.background = "rgba(198, 40, 40, 0.35)";
+                        banner.style.color = "#ef9a9a";
+                        banner.textContent = "Fehler beim Versenden des Newsletters.";
+                    } finally {
+                        btn.disabled = false;
                     }
                 });
             })();
