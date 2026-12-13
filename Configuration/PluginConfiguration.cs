@@ -14,7 +14,7 @@ public class PluginConfiguration : BasePluginConfiguration
     public string WahaUrl { get; set; } = "http://192.168.0.77:3000";
     public string WahaApiKey { get; set; } = string.Empty;
     public string WahaSession { get; set; } = "default";
-    public string JellyfinExternalUrl { get; set; } = "https://dein-jellyfin.de";
+    public string JellyfinExternalUrl { get; set; } = "https://benny-server.duckdns.org";
 
     public bool AutoSendEnabled { get; set; } = true;
     public int DebounceMinutes { get; set; } = 15;
