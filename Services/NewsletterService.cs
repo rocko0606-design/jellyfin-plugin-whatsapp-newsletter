@@ -1,4 +1,3 @@
-
 using System.Linq;
 using System.Net.Http;
 using System.Text;
@@ -24,6 +23,8 @@ public class NewsletterPreviewResult
 
 public class NewsletterService : IDisposable
 {
+    private const string ExclusiveLibraryName = "Heimkino Premieren";
+
     private readonly ILibraryManager _libraryManager;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<NewsletterService> _logger;
@@ -62,6 +63,25 @@ public class NewsletterService : IDisposable
         }
 
         return true;
+    }
+
+    private static string GetLibraryName(BaseItem item, string fallback = "Filme")
+    {
+        var topParent = item.GetTopParent();
+        if (topParent != null && !string.IsNullOrWhiteSpace(topParent.Name))
+        {
+            return topParent.Name.Trim();
+        }
+
+        return fallback;
+    }
+
+    private static bool IsExclusivePremiereMovie(Movie movie)
+    {
+        var topParent = movie.GetTopParent();
+        return topParent != null
+            && !string.IsNullOrWhiteSpace(topParent.Name)
+            && string.Equals(topParent.Name.Trim(), ExclusiveLibraryName, StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnItemAdded(object? sender, ItemChangeEventArgs e)
@@ -275,12 +295,45 @@ public class NewsletterService : IDisposable
 
         var highlightSet = config.HighlightedItemIds.ToHashSet();
 
-        // Filme (aus Warteschlange + manueller Auswahl)
-        var movies = items.OfType<Movie>().Where(m => !highlightSet.Contains(m.Id)).ToList();
-        if (movies.Count > 0)
+        // Filme trennen: Alles aus "Heimkino Premieren" wird automatisch exklusiv hervorgehoben
+        var candidateMovies = items.OfType<Movie>().Where(m => !highlightSet.Contains(m.Id)).ToList();
+        var exclusiveMovies = candidateMovies.Where(IsExclusivePremiereMovie).ToList();
+        var standardMovies = candidateMovies.Where(m => !IsExclusivePremiereMovie(m)).ToList();
+
+        if (exclusiveMovies.Count > 0)
         {
-            sb.AppendLine("🎥 *Neue Filme:*");
-            foreach (var movie in movies)
+            sb.AppendLine("🌟 *EXKLUSIV – HEIMKINO PREMIEREN*");
+            foreach (var movie in exclusiveMovies)
+            {
+                posterItemId ??= movie.Id;
+                var year = movie.ProductionYear.HasValue ? $" ({movie.ProductionYear})" : "";
+                var rating = FormatRating(movie);
+                sb.AppendLine($"★ *{movie.Name}*{year}{rating}");
+
+                if (!string.IsNullOrWhiteSpace(movie.Overview))
+                {
+                    var shortDesc = movie.Overview.Length > 140 ? movie.Overview[..137] + "..." : movie.Overview;
+                    sb.AppendLine($"_{shortDesc}_");
+                }
+
+                var trailer = GetTrailerUrl(movie);
+                if (!string.IsNullOrEmpty(trailer))
+                {
+                    sb.AppendLine($"  🎞️ Trailer: {trailer}");
+                }
+            }
+            sb.AppendLine();
+        }
+
+        // Übrige Filme nach Bibliothek gruppieren ("Neu in Filme:", "Neu in Film Clasica:", ...)
+        var moviesByLibrary = standardMovies
+            .GroupBy(m => GetLibraryName(m, "Filme"))
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var libGroup in moviesByLibrary)
+        {
+            sb.AppendLine($"🎥 *Neu in {libGroup.Key}:*");
+            foreach (var movie in libGroup)
             {
                 posterItemId ??= movie.Id;
                 var year = movie.ProductionYear.HasValue ? $" ({movie.ProductionYear})" : "";
@@ -412,7 +465,7 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        if (movies.Count == 0 && allCompleteSeries.Count == 0 && remainingEpisodes.Count == 0 && highlightItems.Count == 0)
+        if (exclusiveMovies.Count == 0 && standardMovies.Count == 0 && allCompleteSeries.Count == 0 && remainingEpisodes.Count == 0 && highlightItems.Count == 0)
         {
             sb.AppendLine("_Aktuell keine ungesendeten Filme, Serien oder Highlights vorhanden._");
             sb.AppendLine();
