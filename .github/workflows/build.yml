@@ -1,1 +1,23 @@
+name: Build Jellyfin Plugin
 
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore & Build
+        run: dotnet build -c Release
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jellyfin.Plugin.WhatsAppNewsletter
+          path: bin/Release/net8.0/Jellyfin.Plugin.WhatsAppNewsletter.dll
