@@ -9,8 +9,13 @@
         <div data-role="content">
             <div class="content-primary">
                 <form id="WhatsAppNewsletterForm">
-                    <div class="sectionTitleContainer flex align-items-center">
-                        <h2 class="sectionTitle">WhatsApp Newsletter – Einstellungen</h2>
+                    <div class="sectionTitleContainer flex align-items-center" style="gap: 12px;">
+                        <div aria-hidden="true" style="width: 42px; height: 42px; border-radius: 10px; background: #25D366; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 2px 8px rgba(37, 211, 102, 0.35);">
+                            <svg viewBox="0 0 32 32" width="24" height="24" fill="#ffffff" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M16.004 2.667C8.64 2.667 2.667 8.64 2.667 16c0 2.352.613 4.65 1.778 6.674L2.56 29.333l6.86-1.8a13.26 13.26 0 0 0 6.584 1.734c7.363 0 13.33-5.973 13.33-13.333 0-3.563-1.387-6.912-3.904-9.43-2.517-2.517-5.867-3.897-9.426-3.897zm7.808 18.88c-.328.928-1.904 1.77-2.664 1.883-.68.101-1.54.144-2.48-.155-.57-.181-1.304-.424-2.24-.827-3.944-1.704-6.52-5.68-6.717-5.944-.197-.264-1.605-2.133-1.605-4.069 0-1.936 1.013-2.89 1.373-3.285.36-.395.784-.493 1.045-.493.261 0 .523.003.752.013.24.01.565-.09.885.675.328.787 1.117 2.723 1.213 2.92.099.197.165.427.032.69-.13.264-.197.427-.392.656-.197.23-.413.512-.59.688-.197.197-.403.411-.173.805.23.395 1.021 1.685 2.192 2.728 1.507 1.344 2.776 1.76 3.171 1.957.395.197.624.165.853-.099.23-.264.984-1.147 1.245-1.541.264-.395.525-.328.885-.197.36.13 2.293 1.083 2.685 1.28.395.197.656.296.752.46.099.165.099.952-.23 1.88z" />
+                            </svg>
+                        </div>
+                        <h2 class="sectionTitle" style="margin: 0;">WhatsApp Newsletter – Einstellungen</h2>
                     </div>
 
                     <div class="verticalSection">
@@ -552,7 +557,6 @@
                         banner.style.color = res.success ? "#81c784" : "#ef9a9a";
                         banner.textContent = res.message || "Versand abgeschlossen.";
 
-                        // Neu laden, damit geleerte Highlights/Manuelle Titel sofort sichtbar sind
                         var freshCfg = await ApiClient.getPluginConfiguration(pluginId);
                         currentConfig.HighlightedItemIds = freshCfg.HighlightedItemIds || [];
                         currentConfig.ManualItemIds = freshCfg.ManualItemIds || [];
