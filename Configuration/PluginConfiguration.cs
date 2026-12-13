@@ -23,4 +23,6 @@ public class PluginConfiguration : BasePluginConfiguration
     public List<Guid> EnabledLibraryIds { get; set; } = new();
     public List<RecipientEntry> Recipients { get; set; } = new();
     public List<Guid> HighlightedItemIds { get; set; } = new();
+    public List<Guid> ManualItemIds { get; set; } = new();
+    public List<Guid> SentItemIds { get; set; } = new();
 }
