@@ -41,6 +41,26 @@ public class NewsletterService : IDisposable
         _libraryManager.ItemAdded += OnItemAdded;
     }
 
+    private static bool IsAvailableMedia(BaseItem? item)
+    {
+        if (item == null || item.IsVirtualItem)
+        {
+            return false;
+        }
+
+        if (item is Episode ep)
+        {
+            return !ep.IsMissing && !string.IsNullOrWhiteSpace(ep.Path);
+        }
+
+        if (item is Movie mov)
+        {
+            return !string.IsNullOrWhiteSpace(mov.Path);
+        }
+
+        return true;
+    }
+
     private void OnItemAdded(object? sender, ItemChangeEventArgs e)
     {
         var config = Plugin.Instance?.Configuration;
@@ -50,6 +70,12 @@ public class NewsletterService : IDisposable
         }
 
         if (e.Item is not Movie && e.Item is not Episode)
+        {
+            return;
+        }
+
+        // Virtuelle / fehlende ("Missing") Episoden ohne Datei auf dem Server ignorieren
+        if (!IsAvailableMedia(e.Item))
         {
             return;
         }
@@ -115,6 +141,53 @@ public class NewsletterService : IDisposable
         return string.Empty;
     }
 
+    private static int GetSeasonCount(Series series)
+    {
+        // Nur vorhandene Episoden zählen, keine "Missing"-Platzhalter
+        var availableEpisodeSeasons = series.GetRecursiveChildren()
+            .OfType<Episode>()
+            .Where(e => IsAvailableMedia(e) && (e.ParentIndexNumber ?? 0) > 0)
+            .Select(e => e.ParentIndexNumber!.Value)
+            .Distinct()
+            .Count();
+
+        if (availableEpisodeSeasons > 0)
+        {
+            return availableEpisodeSeasons;
+        }
+
+        var seasons = series.GetRecursiveChildren()
+            .OfType<Season>()
+            .Where(s => !s.IsVirtualItem && (s.IndexNumber ?? 0) > 0)
+            .Select(s => s.IndexNumber!.Value)
+            .Distinct()
+            .Count();
+
+        return Math.Max(1, seasons);
+    }
+
+    private static bool IsCompleteNewSeries(Series series, IReadOnlyCollection<Episode> queuedEpisodes)
+    {
+        var allAvailableSeriesEpisodes = series.GetRecursiveChildren()
+            .OfType<Episode>()
+            .Where(e => IsAvailableMedia(e) && (e.ParentIndexNumber ?? 0) > 0)
+            .ToList();
+
+        if (allAvailableSeriesEpisodes.Count == 0)
+        {
+            return true;
+        }
+
+        var queuedIds = queuedEpisodes.Select(e => e.Id).ToHashSet();
+
+        // Wenn alle tatsächlich vorhandenen Folgen der Serie auf dem Server in diesem Durchlauf neu sind
+        // und mindestens Staffel 1 dabei ist, gilt die Serie als komplett neu hinzugefügt.
+        bool hasSeasonOne = queuedEpisodes.Any(e => (e.ParentIndexNumber ?? 1) == 1);
+        bool allEpisodesAreNew = allAvailableSeriesEpisodes.All(e => queuedIds.Contains(e.Id));
+
+        return hasSeasonOne && allEpisodesAreNew;
+    }
+
     public NewsletterPreviewResult BuildPreview(bool includeRecentFallback = false)
     {
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
@@ -128,14 +201,14 @@ public class NewsletterService : IDisposable
 
         var items = currentQueue
             .Select(id => _libraryManager.GetItemById(id))
-            .Where(i => i != null)
+            .Where(i => IsAvailableMedia(i))
             .Cast<BaseItem>()
             .ToList();
 
         // Manuell ausgewählte Filme und Serien ergänzen
         var manualItems = config.ManualItemIds
             .Select(id => _libraryManager.GetItemById(id))
-            .Where(i => i != null)
+            .Where(i => IsAvailableMedia(i))
             .Cast<BaseItem>()
             .ToList();
 
@@ -149,7 +222,7 @@ public class NewsletterService : IDisposable
 
         var highlightItems = config.HighlightedItemIds
             .Select(id => _libraryManager.GetItemById(id))
-            .Where(i => i != null)
+            .Where(i => IsAvailableMedia(i))
             .Cast<BaseItem>()
             .ToList();
 
@@ -173,7 +246,14 @@ public class NewsletterService : IDisposable
                 posterItemId ??= hl.Id;
                 var year = hl.ProductionYear.HasValue ? $" ({hl.ProductionYear})" : "";
                 var rating = FormatRating(hl);
-                sb.AppendLine($"★ *{hl.Name}*{year}{rating}");
+                var seasonInfo = string.Empty;
+                if (hl is Series hlSeries)
+                {
+                    int seasonCount = GetSeasonCount(hlSeries);
+                    seasonInfo = seasonCount == 1 ? " – 1 Staffel" : $" – {seasonCount} Staffeln";
+                }
+
+                sb.AppendLine($"★ *{hl.Name}*{year}{seasonInfo}{rating}");
 
                 if (!string.IsNullOrWhiteSpace(hl.Overview))
                 {
@@ -215,19 +295,57 @@ public class NewsletterService : IDisposable
 
         // Manuell ausgewählte ganze Serien
         var manualSeries = items.OfType<Series>().Where(s => !highlightSet.Contains(s.Id)).ToList();
-        // Neu hinzugefügte einzelne Episoden
+        // Neu hinzugefügte einzelne Episoden (bereits ohne Missing-Items gefiltert)
         var episodes = items.OfType<Episode>().ToList();
 
-        if (manualSeries.Count > 0 || episodes.Count > 0)
+        // Prüfen, welche Serien durch neue Episoden komplett neu hinzugefügt wurden
+        var autoCompleteSeries = new List<Series>();
+        var remainingEpisodes = new List<Episode>();
+
+        foreach (var seriesGroup in episodes.GroupBy(e => e.SeriesId))
+        {
+            if (seriesGroup.Key != Guid.Empty && _libraryManager.GetItemById(seriesGroup.Key) is Series seriesObj)
+            {
+                if (highlightSet.Contains(seriesObj.Id) || manualSeries.Any(ms => ms.Id == seriesObj.Id))
+                {
+                    continue;
+                }
+
+                var groupEpisodes = seriesGroup.ToList();
+                if (IsCompleteNewSeries(seriesObj, groupEpisodes))
+                {
+                    autoCompleteSeries.Add(seriesObj);
+                }
+                else
+                {
+                    remainingEpisodes.AddRange(groupEpisodes);
+                }
+            }
+            else
+            {
+                remainingEpisodes.AddRange(seriesGroup);
+            }
+        }
+
+        var allCompleteSeries = manualSeries
+            .Concat(autoCompleteSeries)
+            .GroupBy(s => s.Id)
+            .Select(g => g.First())
+            .ToList();
+
+        if (allCompleteSeries.Count > 0 || remainingEpisodes.Count > 0)
         {
             sb.AppendLine("📺 *Neue Serien & Folgen:*");
 
-            foreach (var series in manualSeries)
+            foreach (var series in allCompleteSeries)
             {
                 posterItemId ??= series.Id;
                 var year = series.ProductionYear.HasValue ? $" ({series.ProductionYear})" : "";
                 var rating = FormatRating(series);
-                sb.AppendLine($"• *{series.Name}*{year}{rating}");
+                int seasonCount = GetSeasonCount(series);
+                string seasonText = seasonCount == 1 ? "1 Staffel" : $"{seasonCount} Staffeln";
+
+                sb.AppendLine($"• *{series.Name}*{year} – {seasonText}{rating}");
 
                 var trailer = GetTrailerUrl(series);
                 if (!string.IsNullOrEmpty(trailer))
@@ -236,25 +354,51 @@ public class NewsletterService : IDisposable
                 }
             }
 
-            var grouped = episodes
-                .GroupBy(e => new { SeriesId = e.SeriesId, SeriesName = e.SeriesName ?? "Unbekannte Serie", Season = e.ParentIndexNumber ?? 1 });
+            var grouped = remainingEpisodes
+                .GroupBy(e => new
+                {
+                    SeriesId = e.SeriesId,
+                    SeriesName = e.SeriesName ?? "Unbekannte Serie",
+                    Season = e.ParentIndexNumber ?? 1
+                });
 
             foreach (var group in grouped)
             {
                 var seriesItem = group.Key.SeriesId != Guid.Empty ? _libraryManager.GetItemById(group.Key.SeriesId) : null;
                 posterItemId ??= seriesItem != null ? seriesItem.Id : group.First().Id;
 
-                var epNums = group.Where(e => e.IndexNumber.HasValue).Select(e => e.IndexNumber!.Value).OrderBy(n => n).Distinct().ToList();
-                string epText = epNums.Count switch
+                var orderedEpisodes = group
+                    .OrderBy(e => e.IndexNumber ?? int.MaxValue)
+                    .ToList();
+
+                var epNums = orderedEpisodes
+                    .Where(e => e.IndexNumber.HasValue)
+                    .Select(e => e.IndexNumber!.Value)
+                    .Distinct()
+                    .ToList();
+
+                string epText;
+                if (orderedEpisodes.Count == 1)
                 {
-                    0 => "Neue Folge(n)",
-                    1 => $"Folge {epNums[0]}",
-                    _ when epNums.Last() - epNums.First() + 1 == epNums.Count => $"Folgen {epNums.First()}–{epNums.Last()}",
-                    _ => $"Folgen {string.Join(", ", epNums)}"
-                };
+                    var singleEp = orderedEpisodes[0];
+                    var epNumText = singleEp.IndexNumber.HasValue ? $"Folge {singleEp.IndexNumber.Value}" : "Neue Folge";
+                    var epTitle = !string.IsNullOrWhiteSpace(singleEp.Name) ? $" („{singleEp.Name.Trim()}“)" : string.Empty;
+                    epText = $"{epNumText}{epTitle} von Staffel {group.Key.Season}";
+                }
+                else
+                {
+                    string rangeText = epNums.Count switch
+                    {
+                        0 => "Neue Folgen",
+                        1 => $"Folge {epNums[0]}",
+                        _ when epNums.Last() - epNums.First() + 1 == epNums.Count => $"Folgen {epNums.First()}–{epNums.Last()}",
+                        _ => $"Folgen {string.Join(", ", epNums)}"
+                    };
+                    epText = $"{rangeText} von Staffel {group.Key.Season}";
+                }
 
                 var rating = seriesItem != null ? FormatRating(seriesItem) : string.Empty;
-                sb.AppendLine($"• *{group.Key.SeriesName}* – Staffel {group.Key.Season} ({epText}){rating}");
+                sb.AppendLine($"• *{group.Key.SeriesName}* – {epText}{rating}");
 
                 var trailer = seriesItem != null ? GetTrailerUrl(seriesItem) : null;
                 if (!string.IsNullOrEmpty(trailer))
@@ -265,7 +409,7 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        if (movies.Count == 0 && manualSeries.Count == 0 && episodes.Count == 0 && highlightItems.Count == 0)
+        if (movies.Count == 0 && allCompleteSeries.Count == 0 && remainingEpisodes.Count == 0 && highlightItems.Count == 0)
         {
             sb.AppendLine("_Aktuell keine ungesendeten Filme, Serien oder Highlights vorhanden._");
             sb.AppendLine();
@@ -280,7 +424,7 @@ public class NewsletterService : IDisposable
         {
             Text = sb.ToString().Trim(),
             PrimaryPosterItemId = posterItemId,
-            QueuedCount = currentQueue.Count,
+            QueuedCount = items.Count,
             HighlightCount = highlightItems.Count,
             ManualCount = manualItems.Count
         };
