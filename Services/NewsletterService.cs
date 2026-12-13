@@ -1,7 +1,6 @@
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
-using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.WhatsAppNewsletter.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -18,6 +17,7 @@ public class NewsletterPreviewResult
     public Guid? PrimaryPosterItemId { get; set; }
     public int QueuedCount { get; set; }
     public int HighlightCount { get; set; }
+    public int ManualCount { get; set; }
 }
 
 public class NewsletterService : IDisposable
@@ -43,12 +43,17 @@ public class NewsletterService : IDisposable
     private void OnItemAdded(object? sender, ItemChangeEventArgs e)
     {
         var config = Plugin.Instance?.Configuration;
-        if (config == null || !config.AutoSendEnabled)
+        if (config == null)
         {
             return;
         }
 
         if (e.Item is not Movie && e.Item is not Episode)
+        {
+            return;
+        }
+
+        if (config.SentItemIds.Contains(e.Item.Id))
         {
             return;
         }
@@ -65,6 +70,12 @@ public class NewsletterService : IDisposable
         lock (_lock)
         {
             _queuedItemIds.Add(e.Item.Id);
+
+            if (!config.AutoSendEnabled)
+            {
+                return;
+            }
+
             var delayMs = Math.Max(1, config.DebounceMinutes) * 60 * 1000;
             _debounceTimer?.Dispose();
             _debounceTimer = new Timer(async _ =>
@@ -81,13 +92,37 @@ public class NewsletterService : IDisposable
         }
     }
 
-    public NewsletterPreviewResult BuildPreview(bool includeRecentFallback = true)
+    private static string? GetTrailerUrl(BaseItem item)
+    {
+        if (item.RemoteTrailers != null && item.RemoteTrailers.Count > 0)
+        {
+            var url = item.RemoteTrailers.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Url))?.Url;
+            if (!string.IsNullOrWhiteSpace(url))
+            {
+                return url.Trim();
+            }
+        }
+        return null;
+    }
+
+    private static string FormatRating(BaseItem item)
+    {
+        if (item.CommunityRating.HasValue && item.CommunityRating.Value > 0)
+        {
+            return $" | ⭐ IMDb {item.CommunityRating.Value:0.0}/10";
+        }
+        return string.Empty;
+    }
+
+    public NewsletterPreviewResult BuildPreview(bool includeRecentFallback = false)
     {
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var sentSet = config.SentItemIds.ToHashSet();
+
         List<Guid> currentQueue;
         lock (_lock)
         {
-            currentQueue = _queuedItemIds.ToList();
+            currentQueue = _queuedItemIds.Where(id => !sentSet.Contains(id)).ToList();
         }
 
         var items = currentQueue
@@ -96,24 +131,19 @@ public class NewsletterService : IDisposable
             .Cast<BaseItem>()
             .ToList();
 
-        if (items.Count == 0 && includeRecentFallback)
+        // Manuell ausgewählte Filme und Serien ergänzen
+        var manualItems = config.ManualItemIds
+            .Select(id => _libraryManager.GetItemById(id))
+            .Where(i => i != null)
+            .Cast<BaseItem>()
+            .ToList();
+
+        foreach (var mItem in manualItems)
         {
-            var query = new InternalItemsQuery
+            if (items.All(x => x.Id != mItem.Id))
             {
-                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
-                IsVirtualItem = false,
-                Recursive = true
-            };
-
-            if (config.EnabledLibraryIds.Count > 0)
-            {
-                query.AncestorIds = config.EnabledLibraryIds.ToArray();
+                items.Add(mItem);
             }
-
-            items = _libraryManager.GetItemList(query)
-                .OrderByDescending(i => i.DateCreated)
-                .Take(10)
-                .ToList();
         }
 
         var highlightItems = config.HighlightedItemIds
@@ -141,18 +171,27 @@ public class NewsletterService : IDisposable
             {
                 posterItemId ??= hl.Id;
                 var year = hl.ProductionYear.HasValue ? $" ({hl.ProductionYear})" : "";
-                var rating = hl.CommunityRating.HasValue ? $" | ⭐ {hl.CommunityRating:0.0}" : "";
+                var rating = FormatRating(hl);
                 sb.AppendLine($"★ *{hl.Name}*{year}{rating}");
+
                 if (!string.IsNullOrWhiteSpace(hl.Overview))
                 {
                     var shortDesc = hl.Overview.Length > 140 ? hl.Overview[..137] + "..." : hl.Overview;
                     sb.AppendLine($"_{shortDesc}_");
+                }
+
+                var trailer = GetTrailerUrl(hl);
+                if (!string.IsNullOrEmpty(trailer))
+                {
+                    sb.AppendLine($"🎞️ Trailer: {trailer}");
                 }
             }
             sb.AppendLine();
         }
 
         var highlightSet = config.HighlightedItemIds.ToHashSet();
+
+        // Filme (aus Warteschlange + manueller Auswahl)
         var movies = items.OfType<Movie>().Where(m => !highlightSet.Contains(m.Id)).ToList();
         if (movies.Count > 0)
         {
@@ -161,22 +200,49 @@ public class NewsletterService : IDisposable
             {
                 posterItemId ??= movie.Id;
                 var year = movie.ProductionYear.HasValue ? $" ({movie.ProductionYear})" : "";
-                var rating = movie.CommunityRating.HasValue ? $" | ⭐ {movie.CommunityRating:0.0}" : "";
+                var rating = FormatRating(movie);
                 sb.AppendLine($"• *{movie.Name}*{year}{rating}");
+
+                var trailer = GetTrailerUrl(movie);
+                if (!string.IsNullOrEmpty(trailer))
+                {
+                    sb.AppendLine($"  🎞️ Trailer: {trailer}");
+                }
             }
             sb.AppendLine();
         }
 
+        // Manuell ausgewählte ganze Serien
+        var manualSeries = items.OfType<Series>().Where(s => !highlightSet.Contains(s.Id)).ToList();
+        // Neu hinzugefügte einzelne Episoden
         var episodes = items.OfType<Episode>().ToList();
-        if (episodes.Count > 0)
+
+        if (manualSeries.Count > 0 || episodes.Count > 0)
         {
             sb.AppendLine("📺 *Neue Serien & Folgen:*");
+
+            foreach (var series in manualSeries)
+            {
+                posterItemId ??= series.Id;
+                var year = series.ProductionYear.HasValue ? $" ({series.ProductionYear})" : "";
+                var rating = FormatRating(series);
+                sb.AppendLine($"• *{series.Name}*{year}{rating}");
+
+                var trailer = GetTrailerUrl(series);
+                if (!string.IsNullOrEmpty(trailer))
+                {
+                    sb.AppendLine($"  🎞️ Trailer: {trailer}");
+                }
+            }
+
             var grouped = episodes
                 .GroupBy(e => new { SeriesId = e.SeriesId, SeriesName = e.SeriesName ?? "Unbekannte Serie", Season = e.ParentIndexNumber ?? 1 });
 
             foreach (var group in grouped)
             {
-                posterItemId ??= group.Key.SeriesId != Guid.Empty ? group.Key.SeriesId : group.First().Id;
+                var seriesItem = group.Key.SeriesId != Guid.Empty ? _libraryManager.GetItemById(group.Key.SeriesId) : null;
+                posterItemId ??= seriesItem != null ? seriesItem.Id : group.First().Id;
+
                 var epNums = group.Where(e => e.IndexNumber.HasValue).Select(e => e.IndexNumber!.Value).OrderBy(n => n).Distinct().ToList();
                 string epText = epNums.Count switch
                 {
@@ -185,8 +251,22 @@ public class NewsletterService : IDisposable
                     _ when epNums.Last() - epNums.First() + 1 == epNums.Count => $"Folgen {epNums.First()}–{epNums.Last()}",
                     _ => $"Folgen {string.Join(", ", epNums)}"
                 };
-                sb.AppendLine($"• *{group.Key.SeriesName}* – Staffel {group.Key.Season} ({epText})");
+
+                var rating = seriesItem != null ? FormatRating(seriesItem) : string.Empty;
+                sb.AppendLine($"• *{group.Key.SeriesName}* – Staffel {group.Key.Season} ({epText}){rating}");
+
+                var trailer = seriesItem != null ? GetTrailerUrl(seriesItem) : null;
+                if (!string.IsNullOrEmpty(trailer))
+                {
+                    sb.AppendLine($"  🎞️ Trailer: {trailer}");
+                }
             }
+            sb.AppendLine();
+        }
+
+        if (movies.Count == 0 && manualSeries.Count == 0 && episodes.Count == 0 && highlightItems.Count == 0)
+        {
+            sb.AppendLine("_Aktuell keine ungesendeten Filme, Serien oder Highlights vorhanden._");
             sb.AppendLine();
         }
 
@@ -200,7 +280,8 @@ public class NewsletterService : IDisposable
             Text = sb.ToString().Trim(),
             PrimaryPosterItemId = posterItemId,
             QueuedCount = currentQueue.Count,
-            HighlightCount = highlightItems.Count
+            HighlightCount = highlightItems.Count,
+            ManualCount = manualItems.Count
         };
     }
 
@@ -219,9 +300,9 @@ public class NewsletterService : IDisposable
         }
 
         var preview = BuildPreview(includeRecentFallback);
-        if (preview.QueuedCount == 0 && preview.HighlightCount == 0 && !includeRecentFallback)
+        if (preview.QueuedCount == 0 && preview.HighlightCount == 0 && preview.ManualCount == 0)
         {
-            return (false, "Keine neuen Inhalte in der Warteschlange.");
+            return (false, "Keine neuen oder ausgewählten Inhalte zum Senden vorhanden.");
         }
 
         string? base64Image = null;
@@ -300,28 +381,49 @@ public class NewsletterService : IDisposable
                 _logger.LogWarning("WAHA-Versand an {ChatId} fehlgeschlagen ({Status}): {Error}", chatId, response.StatusCode, err);
             }
 
-            // Pause zwischen Empfängern (außer nach dem letzten Empfänger)
             if (i < activeRecipients.Count - 1 && baseDelaySec > 0)
             {
                 int jitterMs = Random.Shared.Next(0, 2000);
                 int totalWaitMs = (baseDelaySec * 1000) + jitterMs;
-                _logger.LogInformation("Warte {DelayMs} ms vor dem nächsten WhatsApp-Empfänger...", totalWaitMs);
                 await Task.Delay(totalWaitMs);
             }
         }
 
         if (sentCount > 0)
         {
+            List<Guid> sentNow;
             lock (_lock)
             {
+                sentNow = _queuedItemIds.ToList();
                 _queuedItemIds.Clear();
+            }
+
+            foreach (var id in sentNow)
+            {
+                if (!config.SentItemIds.Contains(id))
+                {
+                    config.SentItemIds.Add(id);
+                }
+            }
+
+            // Liste der gesendeten IDs auf die letzten 500 begrenzen
+            if (config.SentItemIds.Count > 500)
+            {
+                config.SentItemIds = config.SentItemIds.Skip(config.SentItemIds.Count - 500).ToList();
+            }
+
+            // Manuell ausgewählte Titel nach erfolgreichem Versand wieder entfernen
+            if (config.ManualItemIds.Count > 0)
+            {
+                config.ManualItemIds.Clear();
             }
 
             if (config.ClearHighlightsAfterSend && config.HighlightedItemIds.Count > 0)
             {
                 config.HighlightedItemIds.Clear();
-                Plugin.Instance?.SaveConfiguration();
             }
+
+            Plugin.Instance?.SaveConfiguration();
         }
 
         return (sentCount > 0, $"{sentCount} von {activeRecipients.Count} Empfängern erfolgreich benachrichtigt.");
