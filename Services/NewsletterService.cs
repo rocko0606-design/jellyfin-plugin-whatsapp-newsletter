@@ -65,8 +65,17 @@ public class NewsletterService : IDisposable
         return true;
     }
 
-    private static string GetLibraryName(BaseItem item, string fallback = "Filme")
+    private string GetLibraryName(BaseItem item, string fallback = "Filme")
     {
+        var collectionFolder = _libraryManager
+            .GetCollectionFolders(item)
+            .FirstOrDefault(f => !string.IsNullOrWhiteSpace(f.Name));
+
+        if (collectionFolder != null)
+        {
+            return collectionFolder.Name.Trim();
+        }
+
         var topParent = item.GetTopParent();
         if (topParent != null && !string.IsNullOrWhiteSpace(topParent.Name))
         {
@@ -76,12 +85,11 @@ public class NewsletterService : IDisposable
         return fallback;
     }
 
-    private static bool IsExclusivePremiereMovie(Movie movie)
+    private bool IsExclusivePremiereMovie(Movie movie)
     {
-        var topParent = movie.GetTopParent();
-        return topParent != null
-            && !string.IsNullOrWhiteSpace(topParent.Name)
-            && string.Equals(topParent.Name.Trim(), ExclusiveLibraryName, StringComparison.OrdinalIgnoreCase);
+        var libraryName = GetLibraryName(movie, string.Empty);
+        return !string.IsNullOrWhiteSpace(libraryName)
+            && string.Equals(libraryName, ExclusiveLibraryName, StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnItemAdded(object? sender, ItemChangeEventArgs e)
@@ -110,10 +118,18 @@ public class NewsletterService : IDisposable
 
         if (config.EnabledLibraryIds.Count > 0)
         {
-            var topParent = e.Item.GetTopParent();
-            if (topParent == null || !config.EnabledLibraryIds.Contains(topParent.Id))
+            var matchedLibraryId = _libraryManager
+                .GetCollectionFolders(e.Item)
+                .Select(f => f.Id)
+                .FirstOrDefault(id => config.EnabledLibraryIds.Contains(id));
+
+            if (matchedLibraryId == Guid.Empty)
             {
-                return;
+                var topParent = e.Item.GetTopParent();
+                if (topParent == null || !config.EnabledLibraryIds.Contains(topParent.Id))
+                {
+                    return;
+                }
             }
         }
 
@@ -302,7 +318,7 @@ public class NewsletterService : IDisposable
 
         if (exclusiveMovies.Count > 0)
         {
-            sb.AppendLine("🌟 *EXKLUSIV – HEIMKINO PREMIEREN*");
+            sb.AppendLine("🌟 *Exklusive Heimkino-Premiere*");
             foreach (var movie in exclusiveMovies)
             {
                 posterItemId ??= movie.Id;
@@ -325,7 +341,7 @@ public class NewsletterService : IDisposable
             sb.AppendLine();
         }
 
-        // Übrige Filme nach Bibliothek gruppieren ("Neu in Filme:", "Neu in Film Clasica:", ...)
+        // Übrige Filme nach Bibliothek gruppieren ("Neu in Filme:", "Neu in Filme Classica:", ...)
         var moviesByLibrary = standardMovies
             .GroupBy(m => GetLibraryName(m, "Filme"))
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
