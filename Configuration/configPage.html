@@ -206,12 +206,24 @@
                         .replace(/"/g, "&quot;");
                 }
 
-                function apiHeaders() {
-                    return {
-                        "Accept": "application/json",
-                        "Content-Type": "application/json",
-                        "X-Emby-Token": ApiClient.accessToken()
+                async function pluginRequest(relativePath, method, bodyObj) {
+                    var url = ApiClient.getUrl(relativePath);
+                    var options = {
+                        url: url,
+                        type: method || "GET",
+                        dataType: "json"
                     };
+
+                    if (bodyObj !== undefined) {
+                        options.contentType = "application/json";
+                        options.data = JSON.stringify(bodyObj);
+                    }
+
+                    var result = await ApiClient.fetch(options);
+                    if (typeof result === "string") {
+                        return result ? JSON.parse(result) : {};
+                    }
+                    return result;
                 }
 
                 function renderRecipients() {
@@ -388,10 +400,10 @@
                             var markAsSent = document.getElementById("chkMarkDeletedAsSent").checked;
                             delBtn.disabled = true;
                             try {
-                                await fetch(ApiClient.getUrl("WhatsAppNewsletter/RemoveItem?itemId=" + encodeURIComponent(entryId) + "&markAsSent=" + markAsSent), {
-                                    method: "POST",
-                                    headers: apiHeaders()
-                                });
+                                await pluginRequest(
+                                    "WhatsAppNewsletter/RemoveItem?itemId=" + encodeURIComponent(entryId) + "&markAsSent=" + markAsSent,
+                                    "POST"
+                                );
                                 var freshCfg = await ApiClient.getPluginConfiguration(pluginId);
                                 currentConfig.HighlightedItemIds = freshCfg.HighlightedItemIds || [];
                                 currentConfig.ManualItemIds = freshCfg.ManualItemIds || [];
@@ -442,14 +454,7 @@
                     textBox.textContent = "Aktualisiere Vorschau...";
 
                     try {
-                        var resp = await fetch(ApiClient.getUrl("WhatsAppNewsletter/Preview"), {
-                            method: "GET",
-                            headers: apiHeaders()
-                        });
-                        if (!resp.ok) {
-                            throw new Error("HTTP " + resp.status);
-                        }
-                        var res = await resp.json();
+                        var res = await pluginRequest("WhatsAppNewsletter/Preview", "GET");
 
                         var previewText = res.text || res.Text || "";
                         var queuedCount = res.queuedCount ?? res.QueuedCount ?? 0;
@@ -470,7 +475,7 @@
 
                         await renderPreviewItemsList(items);
                     } catch (err) {
-                        textBox.textContent = "Fehler beim Laden der Vorschau.";
+                        textBox.textContent = "Fehler beim Laden der Vorschau: " + (err && err.message ? err.message : err);
                     }
                 }
 
@@ -517,15 +522,10 @@
                         try {
                             var items = [];
                             if (includeEpisodes) {
-                                var url = ApiClient.getUrl("WhatsAppNewsletter/Search?query=" + encodeURIComponent(term) + "&includeEpisodes=true");
-                                var resp = await fetch(url, {
-                                    method: "GET",
-                                    headers: apiHeaders()
-                                });
-                                if (!resp.ok) {
-                                    throw new Error("HTTP " + resp.status);
-                                }
-                                var rawData = await resp.json();
+                                var rawData = await pluginRequest(
+                                    "WhatsAppNewsletter/Search?query=" + encodeURIComponent(term) + "&includeEpisodes=true",
+                                    "GET"
+                                );
                                 items = Array.isArray(rawData) ? rawData : (rawData.Items || rawData.items || []);
                             } else {
                                 var userId = ApiClient.getCurrentUserId();
@@ -673,10 +673,7 @@
 
                 document.getElementById("btnClearQueue").addEventListener("click", async function () {
                     var banner = document.getElementById("sendStatusBanner");
-                    await fetch(ApiClient.getUrl("WhatsAppNewsletter/ClearQueue"), {
-                        method: "POST",
-                        headers: apiHeaders()
-                    });
+                    await pluginRequest("WhatsAppNewsletter/ClearQueue", "POST");
                     currentConfig.ManualItemIds = [];
                     await renderManualItems();
                     await loadPreview();
@@ -692,15 +689,10 @@
                     statusLbl.style.color = "#ccc";
 
                     try {
-                        var resp = await fetch(ApiClient.getUrl("WhatsAppNewsletter/TestConnection"), {
-                            method: "POST",
-                            headers: apiHeaders(),
-                            body: JSON.stringify({
-                                WahaUrl: document.getElementById("txtWahaUrl").value.trim(),
-                                WahaApiKey: document.getElementById("txtWahaApiKey").value.trim()
-                            })
+                        var res = await pluginRequest("WhatsAppNewsletter/TestConnection", "POST", {
+                            WahaUrl: document.getElementById("txtWahaUrl").value.trim(),
+                            WahaApiKey: document.getElementById("txtWahaApiKey").value.trim()
                         });
-                        var res = await resp.json();
                         statusLbl.textContent = res.message;
                         statusLbl.style.color = res.success ? "#4caf50" : "#f44336";
                     } catch (e) {
@@ -725,11 +717,7 @@
 
                     try {
                         await saveConfigToServer(false);
-                        var resp = await fetch(ApiClient.getUrl("WhatsAppNewsletter/SendNow"), {
-                            method: "POST",
-                            headers: apiHeaders()
-                        });
-                        var res = await resp.json();
+                        var res = await pluginRequest("WhatsAppNewsletter/SendNow", "POST");
 
                         banner.style.background = res.success ? "rgba(46, 125, 50, 0.35)" : "rgba(198, 40, 40, 0.35)";
                         banner.style.color = res.success ? "#81c784" : "#ef9a9a";
