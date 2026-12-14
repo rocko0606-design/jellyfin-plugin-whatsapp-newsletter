@@ -79,8 +79,87 @@ public class NewsletterController : ControllerBase
             text = preview.Text,
             primaryPosterItemId = preview.PrimaryPosterItemId,
             queuedCount = preview.QueuedCount,
-            highlightCount = preview.HighlightCount
+            highlightCount = preview.HighlightCount,
+            manualCount = preview.ManualCount,
+            items = preview.Items
         });
+    }
+
+    [HttpPost("RemoveItem")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult RemoveItem([FromQuery] Guid itemId, [FromQuery] bool markAsSent = true)
+    {
+        var service = Plugin.Instance?.NewsletterService;
+        if (service == null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "NewsletterService nicht aktiv." });
+        }
+
+        if (itemId == Guid.Empty)
+        {
+            return BadRequest(new { success = false, message = "Ungültige Item-ID." });
+        }
+
+        bool removed = service.RemovePreviewItem(itemId, markAsSent);
+        return Ok(new
+        {
+            success = removed,
+            message = removed ? "Eintrag aus der Vorschau entfernt." : "Eintrag war nicht in der Vorschau enthalten."
+        });
+    }
+
+    [HttpPost("ClearQueue")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult ClearQueue()
+    {
+        var service = Plugin.Instance?.NewsletterService;
+        if (service == null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "NewsletterService nicht aktiv." });
+        }
+
+        service.ClearQueue();
+        return Ok(new { success = true, message = "Warteschlange und manuelle Auswahl geleert." });
+    }
+
+    [HttpGet("Search")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult Search([FromQuery] string query, [FromQuery] bool includeEpisodes = true)
+    {
+        var service = Plugin.Instance?.NewsletterService;
+        if (service == null)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { message = "NewsletterService nicht aktiv." });
+        }
+
+        var results = service.SearchMedia(query, includeEpisodes);
+        return Ok(results);
+    }
+
+    [HttpPost("AddManualItem")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult AddManualItem([FromQuery] Guid itemId)
+    {
+        var config = Plugin.Instance?.Configuration;
+        if (config == null || itemId == Guid.Empty)
+        {
+            return BadRequest(new { success = false, message = "Ungültige Anfrage." });
+        }
+
+        var item = _libraryManager.GetItemById(itemId);
+        if (item == null)
+        {
+            return NotFound(new { success = false, message = "Medium in Jellyfin nicht gefunden." });
+        }
+
+        config.SentItemIds.Remove(itemId);
+        if (!config.ManualItemIds.Contains(itemId))
+        {
+            config.ManualItemIds.Add(itemId);
+            Plugin.Instance?.SaveConfiguration();
+        }
+
+        return Ok(new { success = true, message = $"„{item.Name}“ zur Vorschau hinzugefügt." });
     }
 
     [HttpPost("SendNow")]
