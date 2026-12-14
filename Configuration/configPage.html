@@ -114,18 +114,24 @@
                     </div>
 
                     <div class="verticalSection">
-                        <h3>5. Filme &amp; Serien manuell für den Newsletter auswählen</h3>
-                        <div style="display: flex; gap: 0.8em; align-items: flex-end; margin-bottom: 1em;">
-                            <div style="flex: 1;">
-                                <input is="emby-input" type="text" id="txtManualSearch" label="Film oder Serie in Jellyfin suchen..." />
+                        <h3>5. Filme, Serien &amp; einzelne Episoden manuell auswählen</h3>
+                        <div style="display: flex; gap: 0.8em; flex-wrap: wrap; align-items: flex-end; margin-bottom: 0.7em;">
+                            <div style="flex: 1; min-width: 240px;">
+                                <input is="emby-input" type="text" id="txtManualSearch" label="Film, Serie, Staffel/Folge (z. B. S01E03) oder Episodentitel suchen..." />
                             </div>
                             <button is="emby-button" type="button" id="btnSearchManual" class="raised">
                                 <span>Suchen</span>
                             </button>
                         </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription" style="margin-bottom: 1em;">
+                            <label>
+                                <input is="emby-checkbox" type="checkbox" id="chkIncludeEpisodesInSearch" checked />
+                                <span>Einzelne Episoden einer Staffel mit durchsuchen</span>
+                            </label>
+                        </div>
                         <div id="manualSearchResults" style="margin-bottom: 1em; display: flex; flex-direction: column; gap: 0.5em;"></div>
 
-                        <div style="font-weight: bold; margin-bottom: 0.5em;">Manuell ausgewählte Titel (werden nach dem Versand geleert):</div>
+                        <div style="font-weight: bold; margin-bottom: 0.5em;">Manuell ausgewählte Titel &amp; Folgen (werden nach dem Versand geleert):</div>
                         <div id="activeManualList" style="display: flex; flex-direction: column; gap: 0.5em;"></div>
                     </div>
 
@@ -138,17 +144,31 @@
 
                 <div class="verticalSection" style="border-top: 1px solid rgba(255,255,255,0.15); padding-top: 1.5em;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1em; margin-bottom: 1em;">
-                        <h3 style="margin: 0;">6. Live-Vorschau &amp; Sofort-Versand</h3>
-                        <div style="display: flex; gap: 0.8em;">
+                        <h3 style="margin: 0;">6. Live-Vorschau, Einträge bereinigen &amp; Sofort-Versand</h3>
+                        <div style="display: flex; gap: 0.8em; flex-wrap: wrap;">
                             <button is="emby-button" type="button" id="btnRefreshPreview" class="raised">
                                 <span>Vorschau aktualisieren</span>
+                            </button>
+                            <button is="emby-button" type="button" id="btnClearQueue" class="raised">
+                                <span>Warteschlange leeren</span>
                             </button>
                             <button is="emby-button" type="button" id="btnSendNow" class="raised button-submit" style="background-color: #25D366; color: #000; font-weight: bold;">
                                 <span>Newsletter jetzt senden</span>
                             </button>
                         </div>
                     </div>
-                    <div id="previewMetaInfo" style="margin-bottom: 0.8em; opacity: 0.8; font-size: 0.9em;"></div>
+
+                    <div id="previewMetaInfo" style="margin-bottom: 0.6em; opacity: 0.8; font-size: 0.9em;"></div>
+                    <div class="checkboxContainer checkboxContainer-withDescription" style="margin-bottom: 0.8em;">
+                        <label>
+                            <input is="emby-checkbox" type="checkbox" id="chkMarkDeletedAsSent" checked />
+                            <span>Manuell gelöschte Vorschau-Einträge als bereits versendet merken</span>
+                        </label>
+                    </div>
+
+                    <div style="font-weight: bold; margin-bottom: 0.5em;">Einträge in der aktuellen Vorschau (einzeln entfernbar):</div>
+                    <div id="previewItemsList" style="margin-bottom: 1.2em; display: flex; flex-direction: column; gap: 0.5em; max-width: 680px;"></div>
+
                     <div id="sendStatusBanner" style="display: none; margin-bottom: 1em; padding: 10px 14px; border-radius: 6px; font-weight: bold;"></div>
 
                     <div style="max-width: 440px; background: #0b141a; border-radius: 12px; padding: 16px; border: 1px solid #222e35; box-shadow: 0 4px 16px rgba(0,0,0,0.4);">
@@ -176,6 +196,14 @@
                     escaped = escaped.replace(/\*([^*]+)\*/g, "<b>$1</b>");
                     escaped = escaped.replace(/_([^_]+)_/g, "<i>$1</i>");
                     return escaped;
+                }
+
+                function escapeHtml(str) {
+                    return String(str || "")
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;")
+                        .replace(/"/g, "&quot;");
                 }
 
                 function renderRecipients() {
@@ -239,6 +267,17 @@
                     });
                 }
 
+                function formatItemLabel(item, prefixSymbol) {
+                    if (item.Type === "Episode") {
+                        var code = (typeof item.ParentIndexNumber === "number" && typeof item.IndexNumber === "number")
+                            ? "S" + String(item.ParentIndexNumber).padStart(2, "0") + "E" + String(item.IndexNumber).padStart(2, "0") + " – "
+                            : "";
+                        var seriesPrefix = item.SeriesName ? item.SeriesName + " • " : "";
+                        return prefixSymbol + " " + seriesPrefix + code + item.Name;
+                    }
+                    return prefixSymbol + " " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
+                }
+
                 async function renderItemList(containerId, idArray, prefixSymbol, emptyText, onRemoveCallback) {
                     var container = document.getElementById(containerId);
                     container.innerHTML = "";
@@ -256,16 +295,17 @@
                     for (var i = 0; i < ids.length; i++) {
                         (function (id) {
                             ApiClient.getItem(userId, id).then(function (item) {
+                                if (!item) return;
                                 var row = document.createElement("div");
-                                row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:6px;";
+                                row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.07); padding:8px 12px; border-radius:6px; gap:10px;";
 
                                 var span = document.createElement("span");
-                                span.textContent = prefixSymbol + " " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
+                                span.textContent = formatItemLabel(item, prefixSymbol);
 
                                 var btn = document.createElement("button");
                                 btn.type = "button";
                                 btn.textContent = "Entfernen";
-                                btn.style.cssText = "background:#c62828; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;";
+                                btn.style.cssText = "background:#c62828; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer; flex-shrink:0;";
                                 btn.addEventListener("click", function () {
                                     onRemoveCallback(id);
                                 });
@@ -297,13 +337,65 @@
                         "activeManualList",
                         currentConfig.ManualItemIds,
                         "🎬",
-                        "Keine manuellen Titel ausgewählt.",
+                        "Keine manuellen Titel oder Folgen ausgewählt.",
                         function (id) {
                             currentConfig.ManualItemIds = currentConfig.ManualItemIds.filter(function (x) { return x !== id; });
                             renderManualItems();
                             saveConfigToServer(false);
                         }
                     );
+                }
+
+                async function renderPreviewItemsList(items) {
+                    var listEl = document.getElementById("previewItemsList");
+                    listEl.innerHTML = "";
+
+                    if (!items || items.length === 0) {
+                        var emptyEl = document.createElement("div");
+                        emptyEl.style.opacity = "0.7";
+                        emptyEl.textContent = "Keine Einträge in der aktuellen Vorschau.";
+                        listEl.appendChild(emptyEl);
+                        return;
+                    }
+
+                    items.forEach(function (entry) {
+                        var row = document.createElement("div");
+                        row.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.06); padding:8px 12px; border-radius:6px; gap:10px;";
+
+                        var info = document.createElement("div");
+                        var meta = [entry.subtitle, entry.source].filter(Boolean).join(" • ");
+                        info.innerHTML = "<strong>" + escapeHtml(entry.name) + "</strong>" +
+                            (meta ? " <span style=\"opacity:0.75; font-size:0.9em;\">(" + escapeHtml(meta) + ")</span>" : "");
+
+                        var delBtn = document.createElement("button");
+                        delBtn.type = "button";
+                        delBtn.textContent = "🗑️ Löschen";
+                        delBtn.style.cssText = "background:#c62828; color:#fff; border:none; border-radius:4px; padding:5px 11px; cursor:pointer; flex-shrink:0;";
+                        delBtn.addEventListener("click", async function () {
+                            var markAsSent = document.getElementById("chkMarkDeletedAsSent").checked;
+                            delBtn.disabled = true;
+                            try {
+                                await ApiClient.fetch({
+                                    url: ApiClient.getUrl("WhatsAppNewsletter/RemoveItem?itemId=" + encodeURIComponent(entry.id) + "&markAsSent=" + markAsSent),
+                                    type: "POST",
+                                    dataType: "json"
+                                });
+                                var freshCfg = await ApiClient.getPluginConfiguration(pluginId);
+                                currentConfig.HighlightedItemIds = freshCfg.HighlightedItemIds || [];
+                                currentConfig.ManualItemIds = freshCfg.ManualItemIds || [];
+                                currentConfig.SentItemIds = freshCfg.SentItemIds || [];
+                                await renderHighlights();
+                                await renderManualItems();
+                                await loadPreview();
+                            } finally {
+                                delBtn.disabled = false;
+                            }
+                        });
+
+                        row.appendChild(info);
+                        row.appendChild(delBtn);
+                        listEl.appendChild(row);
+                    });
                 }
 
                 async function loadLibraries() {
@@ -353,6 +445,8 @@
                         } else {
                             posterImg.style.display = "none";
                         }
+
+                        await renderPreviewItemsList(res.items || []);
                     } catch (err) {
                         textBox.textContent = "Fehler beim Laden der Vorschau.";
                     }
@@ -386,54 +480,88 @@
                     });
                 }
 
-                function setupMediaSearch(inputId, btnId, resultsId, btnText, btnColor, targetArrayKey, onAddedCallback) {
+                function setupMediaSearch(inputId, btnId, resultsId, btnText, btnColor, targetArrayKey, onAddedCallback, includeEpisodesCheckboxId) {
                     document.getElementById(btnId).addEventListener("click", async function () {
                         var term = document.getElementById(inputId).value.trim();
                         var resultsBox = document.getElementById(resultsId);
-                        if (term.length < 2) return;
+                        if (term.length < 1) return;
+
+                        var includeEpisodes = includeEpisodesCheckboxId
+                            ? document.getElementById(includeEpisodesCheckboxId).checked
+                            : false;
 
                         resultsBox.textContent = "Suche läuft...";
-                        var userId = ApiClient.getCurrentUserId();
-                        var res = await ApiClient.getItems(userId, {
-                            SearchTerm: term,
-                            IncludeItemTypes: "Movie,Series",
-                            Recursive: true,
-                            Limit: 8
-                        });
 
-                        resultsBox.innerHTML = "";
-                        if (!res.Items || res.Items.length === 0) {
-                            resultsBox.textContent = "Keine Treffer gefunden.";
-                            return;
-                        }
+                        try {
+                            var items = [];
+                            if (includeEpisodes) {
+                                items = await ApiClient.fetch({
+                                    url: ApiClient.getUrl("WhatsAppNewsletter/Search?query=" + encodeURIComponent(term) + "&includeEpisodes=true"),
+                                    type: "GET",
+                                    dataType: "json"
+                                });
+                            } else {
+                                var userId = ApiClient.getCurrentUserId();
+                                var res = await ApiClient.getItems(userId, {
+                                    SearchTerm: term,
+                                    IncludeItemTypes: "Movie,Series",
+                                    Recursive: true,
+                                    Limit: 12
+                                });
+                                items = (res.Items || []).map(function (it) {
+                                    return {
+                                        id: it.Id,
+                                        name: it.Name,
+                                        subtitle: it.Type === "Series"
+                                            ? "Serie" + (it.ProductionYear ? " (" + it.ProductionYear + ")" : "")
+                                            : "Film" + (it.ProductionYear ? " (" + it.ProductionYear + ")" : ""),
+                                        mediaType: it.Type
+                                    };
+                                });
+                            }
 
-                        res.Items.forEach(function (item) {
-                            var div = document.createElement("div");
-                            div.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:6px 12px; border-radius:6px;";
-                            var typeLabel = item.Type === "Series" ? "Serie" : "Film";
+                            resultsBox.innerHTML = "";
+                            if (!items || items.length === 0) {
+                                resultsBox.textContent = "Keine Treffer gefunden.";
+                                return;
+                            }
 
-                            var span = document.createElement("span");
-                            span.textContent = "[" + typeLabel + "] " + item.Name + (item.ProductionYear ? " (" + item.ProductionYear + ")" : "");
+                            items.forEach(function (item) {
+                                var div = document.createElement("div");
+                                div.style.cssText = "display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:6px 12px; border-radius:6px; gap:10px;";
 
-                            var btn = document.createElement("button");
-                            btn.type = "button";
-                            btn.textContent = btnText;
-                            btn.style.cssText = "background:" + btnColor + "; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer;";
-                            btn.addEventListener("click", function () {
-                                currentConfig[targetArrayKey] = currentConfig[targetArrayKey] || [];
-                                if (currentConfig[targetArrayKey].indexOf(item.Id) === -1) {
-                                    currentConfig[targetArrayKey].push(item.Id);
-                                    onAddedCallback();
-                                    saveConfigToServer(false);
-                                }
-                                resultsBox.innerHTML = "";
-                                document.getElementById(inputId).value = "";
+                                var typeBadge = item.mediaType === "Episode"
+                                    ? "Folge"
+                                    : (item.mediaType === "Series" ? "Serie" : "Film");
+
+                                var span = document.createElement("span");
+                                span.textContent = "[" + typeBadge + "] " + item.name + (item.subtitle ? " – " + item.subtitle : "");
+
+                                var btn = document.createElement("button");
+                                btn.type = "button";
+                                btn.textContent = btnText;
+                                btn.style.cssText = "background:" + btnColor + "; color:#fff; border:none; border-radius:4px; padding:4px 10px; cursor:pointer; flex-shrink:0;";
+                                btn.addEventListener("click", function () {
+                                    currentConfig[targetArrayKey] = currentConfig[targetArrayKey] || [];
+                                    if (currentConfig[targetArrayKey].indexOf(item.id) === -1) {
+                                        currentConfig[targetArrayKey].push(item.id);
+                                        if (targetArrayKey === "ManualItemIds") {
+                                            currentConfig.SentItemIds = (currentConfig.SentItemIds || []).filter(function (x) { return x !== item.id; });
+                                        }
+                                        onAddedCallback();
+                                        saveConfigToServer(false);
+                                    }
+                                    resultsBox.innerHTML = "";
+                                    document.getElementById(inputId).value = "";
+                                });
+
+                                div.appendChild(span);
+                                div.appendChild(btn);
+                                resultsBox.appendChild(div);
                             });
-
-                            div.appendChild(span);
-                            div.appendChild(btn);
-                            resultsBox.appendChild(div);
-                        });
+                        } catch (err) {
+                            resultsBox.textContent = "Fehler bei der Suche.";
+                        }
                     });
                 }
 
@@ -453,6 +581,7 @@
                         document.getElementById("txtJellyfinUrl").value = config.JellyfinExternalUrl || "";
                         document.getElementById("chkAutoSend").checked = config.AutoSendEnabled !== false;
                         document.getElementById("txtDebounceMinutes").value = config.DebounceMinutes || 15;
+                        var parsedDelay = parseInt(config.DelayBetweenRecipientsSeconds, 10);
                         document.getElementById("txtRecipientDelaySeconds").value = (typeof config.DelayBetweenRecipientsSeconds === "number") ? config.DelayBetweenRecipientsSeconds : 5;
                         document.getElementById("txtCustomIntro").value = config.CustomIntroText || "";
                         document.getElementById("chkClearHighlights").checked = config.ClearHighlightsAfterSend !== false;
@@ -494,7 +623,8 @@
                     "★ Hervorheben",
                     "#1976d2",
                     "HighlightedItemIds",
-                    renderHighlights
+                    renderHighlights,
+                    null
                 );
 
                 setupMediaSearch(
@@ -504,8 +634,25 @@
                     "+ Hinzufügen",
                     "#2e7d32",
                     "ManualItemIds",
-                    renderManualItems
+                    renderManualItems,
+                    "chkIncludeEpisodesInSearch"
                 );
+
+                document.getElementById("btnClearQueue").addEventListener("click", async function () {
+                    var banner = document.getElementById("sendStatusBanner");
+                    await ApiClient.fetch({
+                        url: ApiClient.getUrl("WhatsAppNewsletter/ClearQueue"),
+                        type: "POST",
+                        dataType: "json"
+                    });
+                    currentConfig.ManualItemIds = [];
+                    await renderManualItems();
+                    await loadPreview();
+                    banner.style.display = "block";
+                    banner.style.background = "rgba(255, 255, 255, 0.1)";
+                    banner.style.color = "#fff";
+                    banner.textContent = "Warteschlange und manuelle Auswahl wurden geleert.";
+                });
 
                 document.getElementById("btnTestConnection").addEventListener("click", async function () {
                     var statusLbl = document.getElementById("lblConnectionStatus");
